@@ -40,16 +40,19 @@ The pipeline is split into three stages: `prepare` fetches each webpack tag into
 
 ## Scripts
 
-| Script | Description |
-| --- | --- |
-| `npm run build:prepare` | Fetch the webpack versions listed in `versions.json` |
-| `npm run build:md` | Generate Markdown for the API, configuration, READMEs, and governance |
-| `npm run build:html` | Generate HTML and the sitemap index |
-| `npm run build` | Run the full site build |
-| `npm run lint` | Run the JavaScript and CSS linters |
-| `npm run format:check` | Check Prettier formatting |
+| Script                  | Description                                                           |
+| ----------------------- | --------------------------------------------------------------------- |
+| `npm run build:prepare` | Fetch the webpack versions listed in `versions.json`                  |
+| `npm run build:md`      | Generate Markdown for the API, configuration, READMEs, and governance |
+| `npm run build:html`    | Generate HTML and the sitemap index                                   |
+| `npm run build`         | Run the full site build                                               |
+| `npm run lint`          | Run the JavaScript and CSS linters                                    |
+| `npm run format:check`  | Check Prettier formatting                                             |
 
-To generate Markdown for the configured webpack versions, run:
+To generate Markdown for the configured webpack versions, run the following
+commands from a fresh checkout. If you are reusing a checkout, remove the
+generated `.cache/webpack/` directory first so older cached versions are
+excluded.
 
 ```sh
 npm run build:prepare
