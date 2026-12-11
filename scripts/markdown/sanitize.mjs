@@ -5,6 +5,7 @@ const BADGES =
   /^(\[!\[[^\]]*\](?:\[[^\]]*\]|\([^)]*\))\]\s*(?:\[[^\]]*\]|\([^)]*\))\s*)+$/gm;
 const EXTRA_BLANK_LINES = /\n{3,}/g;
 const BOILERPLATE = /^#{1,6}\s*(?:Contributing|License)\b.*$/im;
+const REFERENCE_DEF = /^[ ]{0,3}\[([^\]]+)\]:\s+\S.*$/gm;
 const RELATIVE_LINK =
   /(\]\(|\]:\s*)(?![a-z][\w+.-]*:)(?!\/)(?!#)(?:\.{1,2}\/)?([^)\s#]+)/g;
 
@@ -15,10 +16,20 @@ export const stripLeadingHtml = content => content.replace(LEADING_HTML, '');
 export const stripBadges = content =>
   content.replace(BADGES, '').replace(EXTRA_BLANK_LINES, '\n\n');
 
-// Cut the trailing Contributing/License sections (and anything after) off the end.
+// Cut the trailing Contributing/License sections (and anything after) off the end,
+// preserving any reference definitions still used in the remaining content.
 export const stripBoilerplate = content => {
   const match = content.match(BOILERPLATE);
-  return match ? `${content.slice(0, match.index).trimEnd()}\n` : content;
+  if (!match) return content;
+
+  const body = content.slice(0, match.index).trimEnd();
+  const lowerBody = body.toLowerCase();
+  const tail = content.slice(match.index);
+  const keptDefs = Array.from(tail.matchAll(REFERENCE_DEF))
+    .filter(([, id]) => lowerBody.includes(`[${id.toLowerCase()}]`))
+    .map(([line]) => line);
+
+  return keptDefs.length ? `${body}\n\n${keptDefs.join('\n')}\n` : `${body}\n`;
 };
 
 // Rewrite relative links via resolve(); skips full URLs, root-relative and anchors.
