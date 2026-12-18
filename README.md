@@ -40,26 +40,30 @@ The pipeline is split into three stages: `prepare` fetches each webpack tag into
 
 ## Scripts
 
-| Script                  | Description                                                       |
-| ----------------------- | ----------------------------------------------------------------- |
-| `npm run build:prepare` | Fetch every webpack tag in `versions.json` into `.cache/webpack/` |
-| `npm run build:md`      | Generate Markdown for every prepared webpack source               |
-| `npm run build:html`    | Convert Markdown to HTML                                          |
-| `npm run build`         | Full pipeline: prepare → Markdown → HTML                          |
-| `npm run lint`          | Run ESLint                                                        |
-| `npm run format:check`  | Check Prettier formatting                                         |
+| Script                  | Description                                                           |
+| ----------------------- | --------------------------------------------------------------------- |
+| `npm run build:prepare` | Fetch the webpack versions listed in `versions.json`                  |
+| `npm run build:md`      | Generate Markdown for the API, configuration, READMEs, and governance |
+| `npm run build:html`    | Generate HTML and the sitemap index                                   |
+| `npm run build`         | Run the full site build                                               |
+| `npm run lint`          | Run the JavaScript and CSS linters                                    |
+| `npm run format:check`  | Check Prettier formatting                                             |
 
-To generate Markdown for a single webpack source, invoke the processor directly:
+To generate Markdown for the configured webpack versions, run the following
+commands from a fresh checkout. If you are reusing a checkout, remove the
+generated `.cache/webpack/` directory first so older cached versions are
+excluded.
 
 ```sh
-node scripts/markdown/index.mjs .cache/webpack/v5.107.1
+npm run build:prepare
+npm run build:md
 ```
 
 ## Contributing
 
 See the [contributing guide](CONTRIBUTING.md) for setup instructions, project conventions, and guidance on where issues belong (this repository, [doc-kit](https://github.com/nodejs/doc-kit), or [webpack](https://github.com/webpack/webpack)).
 
-When making changes to documentation generation (plugins, `scripts/markdown/index.mjs`, `tsconfig.json`), ensure the docs can still be generated successfully. CI will verify this on every pull request.
+When making changes to documentation generation (plugins, `scripts/markdown/`, `tsconfig.json`), ensure the docs can still be generated successfully. CI will verify this on every pull request.
 
 ## License
 
