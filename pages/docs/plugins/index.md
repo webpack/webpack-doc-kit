@@ -22,6 +22,15 @@ These plugins are maintained by the webpack organization and installed separatel
 | [`minimizer-webpack-plugin`](/docs/plugins/minimizer-webpack-plugin)     | Minify and compress assets, with support for several minifiers         |
 | [`diagnostics-webpack-plugin`](/docs/plugins/diagnostics-webpack-plugin) | Run ESLint, Stylelint, TypeScript, and other checkers during the build |
 
+## Community plugins
+
+| Plugin                                                                         | Description                                                                   |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| [`ChunksWebpackPlugin`](https://github.com/yoriiis/chunks-webpack-plugin)      | Create HTML files with entrypoints and chunks relations to serve your bundles |
+| [`SvgChunkWebpackPlugin`](https://github.com/yoriiis/svg-chunk-webpack-plugin) | Generate SVG sprites optimized by SVGO based on your entry point dependencies |
+
+For more third-party plugins, see the list from [awesome-webpack](https://webpack.js.org/awesome-webpack/#webpack-plugins).
+
 ## Built-in plugins
 
 These plugins ship with webpack. Use them from the `webpack` export under the name shown, for example `new webpack.DefinePlugin()` or `new webpack.optimize.LimitChunkCountPlugin()`. Each name links to its [API reference](/docs/api).
