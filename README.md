@@ -44,6 +44,7 @@ The pipeline is split into three stages: `prepare` fetches each webpack tag into
 | ----------------------- | --------------------------------------------------------------------- |
 | `npm run build:prepare` | Fetch the webpack versions listed in `versions.json`                  |
 | `npm run build:md`      | Generate Markdown for the API, configuration, READMEs, and governance |
+| `npm run build:data`    | Generate the blog data and the sponsors image                         |
 | `npm run build:html`    | Generate HTML and the sitemap index                                   |
 | `npm run build`         | Run the full site build                                               |
 | `npm run lint`          | Run the JavaScript and CSS linters                                    |
@@ -58,6 +59,12 @@ excluded.
 npm run build:prepare
 npm run build:md
 ```
+
+## Sponsors
+
+Thank you to everyone who supports webpack through [Open Collective](https://opencollective.com/webpack).
+
+[![webpack sponsors and backers](https://webpack.js.org/assets/sponsors.svg)](https://opencollective.com/webpack)
 
 ## Contributing
 

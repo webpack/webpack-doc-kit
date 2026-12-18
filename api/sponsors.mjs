@@ -35,6 +35,34 @@ const ORDERS_QUERY = `
   }
 `;
 
+// Everything received since a date, whatever the way it was given.
+const TRANSACTIONS_QUERY = `
+  query Transactions(
+    $slug: String!
+    $limit: Int!
+    $offset: Int!
+    $dateFrom: DateTime
+  ) {
+    account(slug: $slug) {
+      transactions(
+        type: CREDIT
+        kind: [CONTRIBUTION, ADDED_FUNDS, BALANCE_TRANSFER]
+        includeIncognitoTransactions: false
+        dateFrom: $dateFrom
+        limit: $limit
+        offset: $offset
+      ) {
+        totalCount
+        nodes {
+          isRefunded
+          amountInHostCurrency { value }
+          fromAccount { name slug imageUrl }
+        }
+      }
+    }
+  }
+`;
+
 /**
  * Recurring monthly amount (USD)
  *
@@ -71,8 +99,15 @@ const monthlyAmount = node => {
   return 0;
 };
 
-/** Fetch every incoming order, following Open Collective's offset pagination. */
-const fetchAllOrders = async () => {
+/**
+ * Fetch every node of one of the account's collections, following Open
+ * Collective's offset pagination.
+ *
+ * @param {'orders'|'transactions'} field
+ * @param {string} query
+ * @param {Record<string, unknown>} [variables]
+ */
+const fetchAll = async (field, query, variables) => {
   let offset = 0;
   let totalCount = Infinity;
   const all = [];
@@ -82,8 +117,8 @@ const fetchAllOrders = async () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        query: ORDERS_QUERY,
-        variables: { slug: COLLECTIVE, limit: PAGE_SIZE, offset },
+        query,
+        variables: { slug: COLLECTIVE, limit: PAGE_SIZE, offset, ...variables },
       }),
     });
 
@@ -92,17 +127,57 @@ const fetchAllOrders = async () => {
     const { data, errors } = await res.json();
     if (errors?.length) throw new Error(errors.map(e => e.message).join('; '));
 
-    const orders = data?.account?.orders;
-    totalCount = orders?.totalCount ?? 0;
-    all.push(...(orders?.nodes ?? []));
+    const collection = data?.account?.[field];
+    totalCount = collection?.totalCount ?? 0;
+    all.push(...(collection?.nodes ?? []));
     offset += PAGE_SIZE;
   }
 
   return all;
 };
 
+/**
+ * Everyone who contributed in the last year, one-time contributions included,
+ * with their monthly average (USD).
+ */
+export const getLastYearSponsors = async () => {
+  const dateFrom = new Date();
+  dateFrom.setFullYear(dateFrom.getFullYear() - 1);
+
+  const nodes = await fetchAll('transactions', TRANSACTIONS_QUERY, {
+    dateFrom: dateFrom.toISOString(),
+  });
+  if (!nodes.length) throw new Error('No transactions returned');
+
+  const bySlug = new Map();
+  for (const { isRefunded, amountInHostCurrency, fromAccount } of nodes) {
+    if (isRefunded || !fromAccount?.slug) continue;
+
+    const slug = ALIASES[fromAccount.slug] ?? fromAccount.slug;
+    const profile = {
+      name: fromAccount.name ?? fromAccount.slug,
+      imageUrl: fromAccount.imageUrl ?? null,
+    };
+
+    const existing = bySlug.get(slug) ?? { ...profile, slug, total: 0 };
+    // The canonical account's own profile wins over an alias's.
+    if (slug === fromAccount.slug) Object.assign(existing, profile);
+
+    existing.total += amountInHostCurrency?.value ?? 0;
+    bySlug.set(slug, existing);
+  }
+
+  // Rounded to cents, so sums of fractions don't end up just below a tier
+  return [...bySlug.values()]
+    .map(({ total, ...sponsor }) => ({
+      ...sponsor,
+      monthly: Math.round((total * 100) / 12) / 100,
+    }))
+    .sort((a, b) => b.monthly - a.monthly);
+};
+
 export const getOpenCollectiveSponsors = async () => {
-  const nodes = await fetchAllOrders();
+  const nodes = await fetchAll('orders', ORDERS_QUERY);
   if (!nodes.length) throw new Error('No orders returned');
 
   // Collapse multiple orders from the same account into one entry. Monthly only
