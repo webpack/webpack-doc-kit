@@ -23,7 +23,7 @@ This configuration writes a single `bundle.js` file into the `dist` directory.
 
 ## Multiple entry points
 
-If your configuration produces more than one "chunk", as happens with multiple entry points or with plugins like `CommonsChunkPlugin`, use [substitutions](/docs/api/options#outputfilename) to give each file a unique name:
+If your configuration produces more than one "chunk", as happens with multiple entry points or with [`optimization.splitChunks`](/docs/api/options#optimizationsplitchunks), use [substitutions](/docs/api/options#outputfilename) to give each file a unique name:
 
 ```js
 import path from 'node:path';

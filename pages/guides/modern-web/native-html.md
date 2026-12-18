@@ -1,0 +1,1655 @@
+---
+title: Native HTML
+authors: alexander-akait
+---
+
+# Native HTML
+
+This guide shows how to use webpack's native HTML handling with `experiments.html`, and how to migrate an existing setup off `html-loader` and `html-webpack-plugin`.
+
+> [!TIP]
+> Native HTML is stable and the recommended way to build pages in webpack 5.109.0 and later — it is on by default. The option keeps its `experiments.html` name until webpack v6 makes it unconditional. `html-loader` and `html-webpack-plugin` are deprecated.
+
+## Getting started
+
+On webpack 5.109.0 or later there is nothing to install: point an entry at a page, and webpack builds it — no `html-webpack-plugin`, no `html-loader`:
+
+```js displayName="webpack.config.js"
+export default {
+  entry: './src/index.html',
+};
+```
+
+[`experiments.html`](/docs/api/options#experimentshtml) defaults to `'auto'`, which turns the built-in support on as long as no `module.rules` entry already claims `.html` files. Set it to `true` yourself when you add such a rule, or to make `.html` resolve ahead of `.js` for imports written without an extension:
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: {
+    html: true,
+  },
+};
+```
+
+Either way, webpack understands `.html` files as first-class modules: it parses them itself instead of handing them to a loader.
+
+## What's built-in
+
+"Built-in" means webpack does the work itself, with no loader or plugin in the chain. It replaces `html-loader` and `html-webpack-plugin`, both deprecated, without copying every option they had — options that a native build no longer needs are deliberately left out. The scope is exactly this:
+
+| Built in                                                                                                                                  | Not built in                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parsing `.html`, as an [entry point](#1-html-as-an-entry-point) or [imported from JS](#3-html-imported-from-javascript)                   | **Template engines** — Pug, EJS, Handlebars and friends, unless a synchronous [`template`](#templating) hook is enough                                                 |
+| [Extracting every URL a page references](#what-webpack-bundles-from-a-page) and rewriting it to the built filename                        | `html-loader`'s `sources.scriptingEnabled` and `postprocessor`                                                                                                         |
+| Bundling inline `<script>` bodies, and — with [native CSS](/guides/modern-web/native-css) on — `<style>` bodies and `style=""` attributes | `html-webpack-plugin`'s `chunksSortMode`, `xhtml`, `showErrors` and `cache` — not needed with native HTML, so intentionally not carried over                           |
+| [Generating a page](#2-a-generated-page-for-a-javascript-entry) per entrypoint with its chunks injected                                   | The third-party plugins that tap `html-webpack-plugin`'s hooks — they do not run as-is, but most [rewrite](#rewriting-a-plugin-that-tapped-its-hooks) into a few lines |
+| [`title`, `meta`, `base`, `favicon`, `manifest`, `integrity`, `csp`, inlining](#configuring-the-generated-page)                           |                                                                                                                                                                        |
+| [Minification](#minification) and Hot Module Replacement                                                                                  |                                                                                                                                                                        |
+
+So a project using `html-webpack-plugin` to scaffold a document around its bundles, or `html-loader` to import a partial, needs neither. A project that renders its page through an asynchronous template engine keeps that engine's loader; a plugin that hooked into `html-webpack-plugin` [rewrites](#rewriting-a-plugin-that-tapped-its-hooks) onto webpack's own hooks.
+
+> [!TIP]
+> Since webpack 5.109.0 the option defaults to `'auto'`: built-in HTML support turns on unless a [`module.rules`](/docs/api/options#modulerules) entry with a loader (or an explicit module type) already matches `.html` files. An existing `html-loader` setup therefore keeps working untouched, and you can migrate one rule at a time. [`experiments.futureDefaults`](/docs/api/options#experimentsfuturedefaults) resolves it to `true`.
+
+## Three ways to use HTML
+
+Native HTML covers three separate jobs that used to need two different packages. Pick the one that matches your project — they can be combined.
+
+| Use case                                                                                                            | What you write                   | Replaces                                |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------- |
+| [**HTML entry point**](#1-html-as-an-entry-point) — the page drives the build                                       | `entry: './src/index.html'`      | `html-webpack-plugin` with a `template` |
+| [**Generated page**](#2-a-generated-page-for-a-javascript-entry) — webpack scaffolds a document around your bundles | `output.html: true`              | `html-webpack-plugin` with no template  |
+| [**HTML imported from JavaScript**](#3-html-imported-from-javascript) — a partial used as a string                  | `import page from './page.html'` | `html-loader`                           |
+
+### 1. HTML as an entry point
+
+Point [`entry`](/docs/api/options#entry) at an `.html` file and webpack builds the page itself: every `<script src>`, `<link rel="stylesheet">`, `<img src>`, inline `<style>` and inline `<script>` becomes part of the module graph, and the emitted page has all of its URLs rewritten to the built (hashed) filenames.
+
+```html displayName="src/index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>My App</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <img src="./logo.png" alt="Logo" />
+    <script type="module" src="./index.js"></script>
+  </body>
+</html>
+```
+
+```js displayName="webpack.config.js"
+export default {
+  entry: './src/index.html',
+  experiments: {
+    html: true,
+    css: true,
+  },
+};
+```
+
+This is the HTML-first model Vite and Parcel use: the page is the source of truth about which scripts and styles it needs, so there is no second list of entry points to keep in sync.
+
+> [!TIP]
+> When `experiments.html` is set to `true` explicitly, `.html` is added to the default [`resolve.extensions`](/docs/api/options#resolveextensions) ahead of the JavaScript extensions, so `entry: './src'` resolves `./src/index.html` even when `./src/index.js` exists. With the `'auto'` default, `.html` is only a fallback after `.js`.
+
+### 2. A generated page for a JavaScript entry
+
+If you would rather keep a JavaScript entry and have webpack write the document for you, set [`output.html`](/docs/api/options#outputhtml). Webpack generates one HTML file per non-HTML entrypoint and injects that entrypoint's initial JS and CSS chunks — including chunks shared through [`dependOn`](/docs/api/options#dependencies):
+
+```js displayName="webpack.config.js"
+export default {
+  entry: {
+    main: './src/main.js',
+  },
+  output: {
+    html: true,
+  },
+  experiments: {
+    html: true,
+  },
+};
+```
+
+This is the part of `html-webpack-plugin` that scaffolds a document around your bundles. Set `output.html` to an object to configure the [generated page](#configuring-the-generated-page).
+
+### 3. HTML imported from JavaScript
+
+Importing an `.html` file from JavaScript gives you the processed HTML as a string, with every asset reference resolved through webpack — the role `html-loader` has played for years:
+
+```js displayName="src/index.js"
+import page from './page.html';
+
+document.querySelector('#app').innerHTML = page;
+```
+
+An HTML module imported this way is **not** emitted as a standalone file by default; an HTML module used as an entry is. Override either with [`module.generator.html.extract`](/docs/api/options#modulegeneratorhtml).
+
+## What webpack bundles from a page
+
+By default the parser treats a known set of URL-bearing attributes as dependencies. Everything below is handled with no configuration:
+
+| Markup                                                | What happens                                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `<script src>`                                        | Becomes a classic chunk entry; the `src` is rewritten to the emitted chunk                  |
+| `<script type="module" src>`                          | Becomes an ES module chunk entry                                                            |
+| `<script>…</script>` (inline)                         | Bundled as an entry named after the page; a run of adjacent inline scripts shares one chunk |
+| `<style>…</style>` (inline)                           | Routed through the CSS pipeline; `@import` / `url()` resolved, text written back            |
+| `<style lang>`, `<script lang>` (inline)              | Same, after its [language's rules](#preprocessors-in-inline-style-and-script)               |
+| `style="…"` attribute                                 | Routed through the CSS pipeline as a declaration list                                       |
+| `<link rel="stylesheet">`                             | Becomes a CSS chunk entry                                                                   |
+| `<link rel="modulepreload">`                          | Becomes an independent entry (preloaded, never executed by a sibling)                       |
+| `<link rel="preload">` / `<link rel="prefetch">`      | Its script/style is bundled and the `href` rewritten                                        |
+| `<link rel="icon">`, `<link rel="manifest">`          | Emitted as hashed assets; the manifest's `icons` / `screenshots` / `shortcuts` too          |
+| `<img src>`, `<img srcset>`, `<source srcset>`        | Emitted as hashed assets                                                                    |
+| `<iframe srcdoc>`                                     | The document inside is bundled through the HTML pipeline                                    |
+| SVG references (`fill`, `cursor`, `font-face-uri`, …) | `url(...)` targets are emitted as assets                                                    |
+| `<meta name="twitter:player:stream">`                 | Emitted as a hashed asset                                                                   |
+
+Two rules make the JavaScript side predictable:
+
+- Multiple `<script src>` tags on the same page **share a single runtime**. Within each group (classic or `type="module"`), the leader holds the runtime and the rest declare `dependOn` on it.
+- With [`output.module`](/docs/api/options#outputmodule) enabled, classic `<script>` tags are auto-upgraded to `type="module"` so the emitted ES module chunks load in the right mode.
+- _(5.112.0+)_ A run of inline `<script>` bodies is bundled into **one chunk named after the page**. The first tag loads it and the others are removed. In classic output only tags separated by nothing but whitespace or comments form a run; with `output.module`, any run on the page does.
+
+```html displayName="src/index.html"
+<script>
+  window.config = { api: '/v1' };
+</script>
+<script>
+  console.log(window.config.api);
+</script>
+<p>…</p>
+<script>
+  console.log('footer');
+</script>
+```
+
+The first two bodies become `index.js` and the third, after the `<p>`, becomes `index1.js`:
+
+```html
+<script src="index.js"></script>
+<p>…</p>
+<script src="index1.js"></script>
+```
+
+### Naming the chunks a page creates
+
+_Available since webpack 5.112.0._
+
+A chunk a page creates is named after its tag's file (`analytics.js` for `<script src="./analytics.js">`) or, for an inline body, after the page. Choose the names with [`module.parser.html.chunkName`](/docs/api/options#moduleparserhtml), or name one tag with a `webpackChunkName` comment, which wins over the option:
+
+```js
+export default {
+  entry: './src/index.html',
+  module: {
+    parser: {
+      html: {
+        // src-index-stylesheet-0.css, src-index-script-1.js, …
+        chunkName: '[page]-[type]-[index]',
+      },
+    },
+  },
+};
+```
+
+```html
+<!-- webpackChunkName: "analytics" -->
+<script src="./tracking.js"></script>
+```
+
+The name is also the stem of the emitted file, through [`output.filename`](/docs/api/options#outputfilename) and [`output.cssFilename`](/docs/api/options#outputcssfilename).
+
+Non-JS script types (`application/ld+json`, `importmap`, …), data URIs, and `<style>` with a non-CSS `type` flow through unchanged.
+
+### Preprocessors in inline `<style>` and `<script>`
+
+An inline body whose `lang` names another language enters the module graph as a `data:` module typed as that language's files, so a [`Rule.mimetype`](/docs/api/options#modulerules) rule runs its loader on it — and on no other `<style>` or `<script>` of the page:
+
+| `lang`                   | Mimetype                                 |
+| ------------------------ | ---------------------------------------- |
+| none, `css` / `js`       | `text/css` / `text/javascript`, as today |
+| `scss`, `sass`           | `text/x-scss`, `text/x-sass`             |
+| `less`                   | `text/less`                              |
+| `styl`, `stylus`         | `text/stylus`                            |
+| `ts`, `mts`, `cts`       | `text/typescript`                        |
+| any other (`postcss`, …) | `text/x-<lang>`, e.g. `text/x-postcss`   |
+
+```html displayName="page.html"
+<style lang="scss">
+  $accent: rebeccapurple;
+  .button {
+    color: $accent;
+    &:hover {
+      background: url('./hover.png');
+    }
+  }
+</style>
+<script lang="ts">
+  import { greet } from './greet.ts';
+  const name: string = 'webpack';
+  greet(name);
+</script>
+```
+
+```js displayName="webpack.config.js"
+export default {
+  entry: './page.html',
+  experiments: { html: true, css: true },
+  module: {
+    rules: [
+      { mimetype: 'text/x-scss', use: 'sass-loader' },
+      { mimetype: 'text/less', use: 'less-loader' },
+    ],
+  },
+};
+```
+
+`<script lang="ts">` needs no rule when [`experiments.typescript`](/docs/api/options#experimentstypescript) handles `text/typescript` — by default whenever no rule already handles `.ts` files (on webpack before 5.113.0, also only on Node.js 22.6+). Otherwise register a loader for it, e.g. `{ mimetype: 'text/typescript', use: 'ts-loader' }`. The compiled CSS goes through the CSS pipeline like any other `<style>`, so `url()` resolves relative to the page, and a body no rule matches is read as CSS or JavaScript, as before.
+
+A `lang` webpack knows no media type for is typed `text/x-<lang>`: `x-` marks an unregistered subtype, so it never collides with a type webpack already handles (`text/javascript`, `text/css`, `text/html`). A `lang` that can't be a media type at all (spaces, symbols) leaves the body as plain CSS or JavaScript.
+
+A string `mimetype` condition matches by prefix, so `'text/x-scss'` also matches `lang="scss2"`. Use a regular expression to match exactly one language:
+
+```js
+export default {
+  module: {
+    rules: [{ mimetype: /^text\/x-postcss$/, use: 'postcss-loader' }],
+  },
+};
+```
+
+> [!WARNING]
+> A `data:` module has no file path. Loaders see the page's directory as `this.context`, but a loader that locates files from `this.resourcePath` — as `sass-loader`, `less-loader` and `stylus-loader` currently do — can't resolve a relative `@use` / `@import` from an inline body, and `sass-loader` reads `lang="sass"` as SCSS unless its options ask for the indented syntax. Keep partial-importing styles in a stylesheet file.
+
+`<style type="text/less">` and `<script type="text/typescript">` keep flowing through unchanged — only `lang` opts a body into a loader.
+
+### CSS Modules in HTML
+
+_Available since webpack 5.113.0._
+
+A page can use [CSS Modules](/guides/modern-web/native-css#css-modules) without any JavaScript. Mark an inline stylesheet with the `module` attribute, or link a stylesheet that is a CSS module (a `.module.css` file, or any file a rule types as `css/module`), and webpack scopes its class names and ids and rewrites the page's markup to match:
+
+```html displayName="src/index.html"
+<!doctype html>
+<html>
+  <head>
+    <link rel="stylesheet" href="./card.module.css" />
+    <style module>
+      .title {
+        font-size: 2rem;
+      }
+      .base {
+        margin: 0;
+      }
+      .primary {
+        composes: base;
+        color: blue;
+      }
+      #help {
+        padding: 1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 class="title">Hello</h1>
+    <button class="primary card" aria-describedby="help">Save</button>
+    <p id="help">Saves the draft.</p>
+    <a href="#help">What does it do?</a>
+  </body>
+</html>
+```
+
+With `mode: 'development'` and `localIdentName: '[id]-[local]'` set on the `css/module` and `css/auto` [generators](/guides/modern-web/native-css#naming-the-scoped-classes), the page is emitted as:
+
+```html displayName="dist/index.html"
+<h1 class="src_index_html-style-1-title">Hello</h1>
+<button
+  class="src_index_html-style-1-primary src_index_html-style-1-base src_card_module_css-card"
+  aria-describedby="src_index_html-style-1-help"
+>
+  Save
+</button>
+<p id="src_index_html-style-1-help">Saves the draft.</p>
+<a href="#src_index_html-style-1-help">What does it do?</a>
+```
+
+What you get:
+
+- **Scoped names** generated with the [`localIdentName`](/guides/modern-web/native-css#naming-the-scoped-classes) of the CSS module type, hashed in production.
+- **`composes`** adds the composed classes to the element, and `:global(.name)` keeps a name unscoped.
+- **Every reference to an id** follows it: `for`, `form`, `list`, the `aria-*` ID references, `popovertarget`, `commandfor`, `interestfor`, same-page links (`href="#help"`), SVG `href` / `xlink:href`, `url(#id)` paints such as `fill` and `clip-path`, and SMIL `begin` / `end` timings. Add your own attributes with [`module.parser.html.cssModules.attributes`](/docs/api/options#moduleparserhtml).
+- **Unknown names stay as written**, so global classes (from a plain `<style>` or a plain linked stylesheet) keep working side by side with scoped ones. A plain `<style>` without `module` stays global.
+- **Preprocessors** work too: `<style module lang="scss">` runs through the loader that [`lang`](#preprocessors-in-inline-style-and-script) selects and is then scoped.
+
+When several modules on a page declare the same name, the first one wins. To keep them apart, name a module with `module="name"` and refer to its names as `name.class` / `name.id`:
+
+```html
+<link rel="stylesheet" href="./theme.module.css" module="theme" />
+<style module="card">
+  .btn {
+    color: white;
+  }
+  #field {
+    color: gray;
+  }
+</style>
+
+<button class="theme.btn card.btn">OK</button>
+<label for="card.field">Name</label>
+<input id="card.field" />
+```
+
+A `name.class` that no module named `name` declares (`other.x`) is left untouched. Put a `<!-- webpackIgnore: true -->` comment before an element to leave its names as written.
+
+### Skipping a single URL
+
+Put a `webpackIgnore` comment immediately before a tag to leave its URLs alone — useful for CDN assets or URLs a server rewrites at runtime:
+
+```html
+<!-- webpackIgnore: true -->
+<script src="https://cdn.example.com/analytics.js"></script>
+```
+
+### Pages with a `<base href>`
+
+The first `<base href>` in the document changes how the relative URLs after it are bundled:
+
+| `<base href>`                                            | Relative URLs after it                                                                                        |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Relative (`assets/`)                                     | Resolved through the base (`assets/logo.png`) and still bundled                                               |
+| Root-relative (`/`, `/app/`)                             | Treated as the URL where the page's own directory is served, so resolved and bundled as if there were no base |
+| Absolute or protocol-relative (`https://cdn/`, `//cdn/`) | Point outside the build, so they are left untouched                                                           |
+
+A `<base href="/">` copied from an `html-webpack-plugin` template therefore needs no change. To keep bundling the URLs of a page whose base points to another origin, put a `webpackIgnore` comment before the `<base>` tag itself; the browser still honors the tag, so the emitted URLs then resolve against that origin:
+
+```html
+<!-- webpackIgnore: true -->
+<base href="https://cdn.example.com/" />
+<script src="./src/index.js"></script>
+```
+
+> [!TIP]
+> Before webpack 5.113.0, a root-relative base made webpack leave every relative URL after it untouched without a warning, so a page with `<base href="/">` bundled nothing.
+
+### Customizing which attributes are URLs
+
+[`module.parser.html.sources`](/docs/api/options#moduleparserhtml) controls the whole list. Use the literal `'...'` to keep the built-in defaults and add your own on top:
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true },
+  module: {
+    parser: {
+      html: {
+        sources: [
+          '...', // keep the built-in defaults
+          { tag: 'img', attribute: 'data-src', type: 'src' },
+          { tag: 'img', attribute: 'data-srcset', type: 'srcset' },
+          { attribute: 'data-href', type: 'src' }, // any tag
+          { tag: 'img', attribute: 'src', type: false }, // drop a built-in default
+        ],
+      },
+    },
+  },
+};
+```
+
+Pass `sources: false` to switch URL extraction off entirely; inline `<script>` and `<style>` bodies are still processed. A `filter` callback skips individual elements:
+
+```js
+export default {
+  experiments: { html: true },
+  module: {
+    parser: {
+      html: {
+        sources: [
+          '...',
+          {
+            tag: 'img',
+            attribute: 'src',
+            type: 'src',
+            // Leave absolute URLs to the CDN alone.
+            filter: (attributes, value) => !value.startsWith('https://'),
+          },
+        ],
+      },
+    },
+  },
+};
+```
+
+### Linking pages together
+
+The `html` source type makes an `href` to another page part of the build: the linked file is bundled as its own emitted page and the attribute is rewritten to its output filename.
+
+```js displayName="webpack.config.js"
+export default {
+  entry: './src/index.html',
+  experiments: { html: true },
+  module: {
+    parser: {
+      html: {
+        sources: ['...', { tag: 'a', attribute: 'href', type: 'html' }],
+      },
+    },
+  },
+};
+```
+
+```html
+<!-- src/index.html -->
+<a href="./about.html">About</a>
+```
+
+## Configuring the generated page
+
+Every option below lives under [`output.html`](/docs/api/options#outputhtml) and applies to webpack-generated pages. They can be overridden per entry through the [entry descriptor](/docs/api/options#entry). Since webpack 5.113.0, an entry's `title`, `meta` and `base` also apply to an authored `.html` entry (`{ import: './src/index.html', html: { base: '/app/' } }`):
+
+```js displayName="webpack.config.js"
+export default {
+  entry: {
+    app: './src/app.js',
+    // This entry gets no HTML page.
+    worker: { import: './src/worker.js', html: false },
+    // …and this one overrides a single option.
+    admin: { import: './src/admin.js', html: { title: 'Admin' } },
+  },
+  output: { html: { title: 'My App' } },
+  experiments: { html: true },
+};
+```
+
+### Title, meta and base
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true },
+  output: {
+    html: {
+      title: 'My App',
+      meta: {
+        viewport: 'width=device-width, initial-scale=1',
+        description: 'A webpack-built app',
+        'og:title': 'My App',
+      },
+      base: { href: '/app/', target: '_self' },
+    },
+  },
+};
+```
+
+The `charset` key is special-cased into a charset declaration (`meta: { charset: 'UTF-8' }` emits `<meta charset="UTF-8">`), and keys beginning with `og:` use the `property` attribute instead of `name`. Each of these is skipped when the page already declares it, so an authored page always wins.
+
+### Where the tags go
+
+[`output.html.inject`](/docs/api/options#outputhtmlinject) places the injected chunk tags: `'body'` (default; `'head'` with `output.module`), `'head'`, or `false` to suppress sibling-chunk injection. [`output.html.scriptLoading`](/docs/api/options#outputhtmlscriptloading) chooses how they load: `'auto'` (default — a module script for ES module output, `defer` otherwise), `'defer'`, or `'blocking'`.
+
+```js
+export default {
+  experiments: { html: true },
+  output: {
+    html: {
+      inject: 'head',
+      scriptLoading: 'defer',
+    },
+  },
+};
+```
+
+Stylesheet `<link>` tags always land in `<head>` when the page has one, ahead of the first blocking script.
+
+### Inlining critical chunks
+
+[`output.html.inline`](/docs/api/options#outputhtmlinline) writes a chunk's content straight into the page instead of linking it — the job `html-webpack-inline-source-plugin` used to do. The page's `[contenthash]` accounts for the inlined content.
+
+```js
+export default {
+  experiments: { html: true },
+  output: {
+    html: {
+      // `true` inlines everything; `'script'` / `'style'` narrow it by type.
+      inline: [/^runtime/, /critical/],
+    },
+  },
+};
+```
+
+Since webpack 5.112.0, `inline` also inlines the chunk an inline `<script>` run was bundled into, and a pattern is matched against emitted chunk names.
+
+An authored page can opt a single reference in or out with the `webpackInline` magic comment:
+
+```html
+<!-- webpackInline: true -->
+<script src="./critical.js"></script>
+```
+
+### Favicons and the web app manifest
+
+```js
+export default {
+  experiments: { html: true },
+  output: {
+    html: {
+      favicon: {
+        icon: [
+          { href: './favicon.svg', type: 'image/svg+xml' },
+          { href: './favicon-32.png', sizes: '32x32' },
+          {
+            href: './favicon-dark.png',
+            media: '(prefers-color-scheme: dark)',
+          },
+        ],
+        'apple-touch-icon': './apple-touch-icon.png',
+      },
+      manifest: {
+        name: 'My App',
+        short_name: 'App',
+        start_url: '/',
+        display: 'standalone',
+        icons: [{ src: './icon-512.png', sizes: '512x512' }],
+      },
+    },
+  },
+};
+```
+
+Every icon — including the ones named inside the manifest — is emitted as a hashed asset through the normal pipeline. Both options also accept a function receiving the page name, which is how you give each page of a multi-page build its own icon set.
+
+Two limits are worth knowing. Webpack emits the icons you point it at; it does not generate the size and format variants a dedicated plugin such as `favicons-webpack-plugin` produces from one source image. And both options apply to webpack-generated pages only — an authored page is left exactly as written, so add the `<link>` tags to the page yourself when you own its markup.
+
+### Subresource Integrity and CSP
+
+```js
+export default {
+  experiments: { html: true },
+  output: {
+    crossOriginLoading: 'anonymous',
+    html: {
+      integrity: true, // or ['sha256', 'sha384']
+      csp: {
+        policy: {
+          'img-src': ["'self'", 'data:'],
+          'connect-src': 'https://api.example.com',
+        },
+      },
+    },
+  },
+};
+```
+
+`integrity: true` adds `sha384` `integrity` attributes to injected `<script>` / `<link>` tags — pair it with [`output.crossOriginLoading`](/docs/api/options#outputcrossoriginloading), since SRI requires CORS-enabled fetches. `csp` injects a `<meta http-equiv="Content-Security-Policy">` with a strict baseline plus a hash of every inline `<script>` / `<style>`; set `nonce` instead when your server rewrites one per request. Both replace `webpack-subresource-integrity` and `csp-html-webpack-plugin`.
+
+### Resource hints
+
+[`output.resourceHints`](/docs/api/options#outputresourcehints) emits `<link rel="preload">` / `prefetch` / `modulepreload` / `preconnect` tags into the page — the job `preload-webpack-plugin` used to do:
+
+```js
+export default {
+  experiments: { html: true },
+  output: {
+    resourceHints: {
+      initial: true, // hint the initial dependency graph
+      preconnect: true, // preconnect to origins the build references
+      urlHints: [{ test: /\.woff2$/, preload: true, as: 'font' }],
+    },
+  },
+};
+```
+
+An array gives you full control, including literal hrefs and references to a named chunk or entry:
+
+```js
+export default {
+  experiments: { html: true },
+  output: {
+    resourceHints: [
+      { rel: 'preconnect', href: 'https://cdn.example.com' },
+      {
+        rel: 'preload',
+        href: '/fonts/inter.woff2',
+        as: 'font',
+        type: 'font/woff2',
+        crossorigin: true,
+      },
+      { rel: 'prefetch', entry: 'settings' },
+      { rel: 'preload', chunk: 'runtime', fetchPriority: 'high' },
+    ],
+  },
+};
+```
+
+For fonts referenced from CSS, [`module.parser.css.fontPreload`](/docs/api/options#moduleparsercss) seeds the hints automatically. For server-side rendering, `resourceHints.manifest` writes the resolved hint list to a JSON asset so the server can inject the tags itself.
+
+## Templating
+
+[`module.parser.html.template`](/docs/api/options#moduleparserhtml) transforms the raw HTML **before** the parser extracts dependencies, so URLs produced by a templating language are still discovered and bundled. It runs for authored pages and for generated ones alike.
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true },
+  module: {
+    parser: {
+      html: {
+        template: (source, { resource, addDependency }) => {
+          addDependency(resource);
+          return source
+            .replaceAll('{{title}}', 'Hello world')
+            .replaceAll('{{image}}', './image.png');
+        },
+      },
+    },
+  },
+};
+```
+
+The context object carries the current `module` and its `resource`, the build-dependency helpers (`addDependency`, `addContextDependency`, `addMissingDependency`, `addBuildDependency`) and `emitWarning` / `emitError`. Register the template files you read so watch mode picks up their changes.
+
+Any synchronous template engine plugs in the same way:
+
+```js
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { compile } from 'handlebars';
+
+const dataFile = fileURLToPath(new URL('./src/data.json', import.meta.url));
+
+export default {
+  experiments: { html: true },
+  module: {
+    parser: {
+      html: {
+        template: (source, { addDependency }) => {
+          // Rebuild the page when the data changes.
+          addDependency(dataFile);
+          const data = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+          return compile(source)(data);
+        },
+      },
+    },
+  },
+};
+```
+
+### Loaders that output HTML
+
+A loader whose result is HTML _text_ — Markdown converters, `posthtml-loader`, `pug-plain-loader`, or a few lines of your own — chains in front of native HTML the way `sass-loader` chains in front of native CSS: keep the loader in `use` and set the rule's `type` to `'html'`. Webpack then parses the loader's output, bundles every `<img src>` and `<link>` it finds — and every inline `<style>`, as long as [native CSS](/guides/modern-web/native-css) is on — and rewrites the URLs, which is what `html-loader` used to be appended to the chain for:
+
+```diff
+ {
+   test: /\.md$/i,
+-  use: ["html-loader", "markdown-loader"],
++  use: ["markdown-loader"],
++  type: "html",
++  parser: { as: "template" },
++  generator: { extract: false },
+ }
+```
+
+```js displayName="src/index.js"
+import article from './article.md';
+
+document.querySelector('main').innerHTML = article;
+```
+
+`parser.as: 'template'` parses the output as a fragment rather than a whole document (see [Parsing a fragment](#parsing-a-fragment)), and `generator.extract: false` keeps it as a string export instead of emitting a page. Leave both out, and point an `entry` at the file, to turn the loader's output into a full page instead. Because such a rule matches `.md` rather than `.html` files, it does not switch the [`'auto'`](/docs/api/options#experimentshtml) default off.
+
+Prefer the [`template`](#templating) hook for an engine with a synchronous API; reach for a loader when the transformation is asynchronous, already packaged as one, or needs a loader's caching and watch integration.
+
+### Parsing a fragment
+
+An HTML partial is not a document, and parsing it as one drops context-sensitive tags — a bare `<tr>` outside a table, for instance. [`module.parser.html.as`](/docs/api/options#moduleparserhtml) names the context element to parse the source as:
+
+```js
+export default {
+  experiments: { html: true },
+  module: {
+    rules: [
+      {
+        test: /\.rows\.html$/i,
+        type: 'html',
+        parser: { as: 'tbody' },
+      },
+      {
+        test: /\.partial\.html$/i,
+        type: 'html',
+        parser: { as: 'template' }, // a neutral fragment
+      },
+    ],
+  },
+};
+```
+
+## Minification
+
+HTML assets are minified by the built-in minimizer (webpack 5.110.0 or later) whenever [`optimization.minimize`](/docs/api/options#optimizationminimize) is on — which it is by default in `mode: 'production'`. There is nothing to install and nothing to wire up:
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  experiments: { html: true },
+};
+```
+
+Every transform that keeps the document's DOM is on by default; the ones that change what a script or a selector can read back are opt-in. Configure them through the object form of `optimization.minimize`:
+
+```js
+export default {
+  mode: 'production',
+  experiments: { html: true },
+  optimization: {
+    minimize: {
+      html: {
+        collapseWhitespace: 'smart',
+        removeRedundantAttributes: 'smart',
+        // Opt in — these change what the DOM reads back.
+        sortAttributes: true,
+        sortTokenLists: true,
+        mergeStyles: true,
+      },
+    },
+  },
+};
+```
+
+Inline `<style>` elements and `style=""` attributes are minified with the CSS minimizer using the options `optimization.minimize.css` names, so a stylesheet and the same declarations inline are treated identically. Disable HTML minification alone with `minimize: { html: false }`.
+
+Once [`optimization.minimize.xml`](/docs/api/options#optimizationminimizexml) is set — the option that minifies standalone `.svg` files — an `<svg>` inlined in the page follows its `shortenNumbers`, `shortenPathData` and `removeMetadata` switches too.
+
+## Hot Module Replacement
+
+HTML modules support [Hot Module Replacement](/guides/getting-started/concepts/hot-module-replacement) with no extra configuration — it activates whenever HMR is on, for example via [`devServer.hot`](/docs/api/options#devserver). For a page extracted to a real `.html` file, each update patches `document.body.innerHTML` and `document.title` in place; other `<head>` changes are patched in place as a delta, and only a removed `<script>` that already ran, or a reordering, falls back to a full reload.
+
+## Plugin hooks
+
+`webpack.html.HtmlModulesPlugin` exposes `injectTags`, `transformTags`, `transformHtml` and `htmlEmitted` compilation hooks — the extension point that `html-webpack-plugin`'s hooks provided. See [`HtmlModulesPlugin.getCompilationHooks`](/docs/api/classes/html.HtmlModulesPlugin).
+
+```js
+class AddBuildStampPlugin {
+  apply(compiler) {
+    compiler.hooks.compilation.tap('AddBuildStamp', compilation => {
+      const hooks =
+        compiler.webpack.html.HtmlModulesPlugin.getCompilationHooks(
+          compilation
+        );
+
+      hooks.transformHtml.tap('AddBuildStamp', html =>
+        html.replace('</body>', `<!-- built ${Date.now()} --></body>`)
+      );
+    });
+  }
+}
+```
+
+## Automated migration (codemod)
+
+Most of the migration can be done for you by the [`@webpack/html-plugins-to-native-html`](https://app.codemod.com/registry/@webpack/html-plugins-to-native-html) codemod:
+
+```bash
+npx codemod @webpack/html-plugins-to-native-html
+```
+
+It requires webpack 5.112.0 or later.
+
+## Migrating from `html-loader`
+
+`html-loader` turned an imported `.html` file into a string with its URLs resolved. Native HTML does the same thing without a loader, so the migration is mostly deletion.
+
+### At a glance
+
+| `html-loader` option | Native equivalent                                                                      |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| `sources`            | [`module.parser.html.sources`](/docs/api/options#moduleparserhtml) — `true` by default |
+| `sources.list`       | the array form of `sources` (use `'...'` to keep the defaults)                         |
+| `sources.urlFilter`  | a `filter` callback on a source entry, or a `webpackIgnore` comment                    |
+| `preprocessor`       | [`module.parser.html.template`](/docs/api/options#moduleparserhtml)                    |
+| `postprocessor`      | the `transformHtml` [compilation hook](#plugin-hooks)                                  |
+| `minimize`           | [`optimization.minimize`](#minification) — on by default in production                 |
+| `esModule`           | n/a — an HTML module exports the processed HTML as its default export                  |
+
+### Before
+
+```js displayName="webpack.config.js"
+export default {
+  module: {
+    rules: [
+      {
+        test: /\.html$/i,
+        loader: 'html-loader',
+        options: {
+          sources: {
+            list: ['...', { tag: 'img', attribute: 'data-src', type: 'src' }],
+          },
+          minimize: true,
+        },
+      },
+    ],
+  },
+};
+```
+
+### After
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: {
+    html: true,
+  },
+  module: {
+    parser: {
+      html: {
+        sources: ['...', { tag: 'img', attribute: 'data-src', type: 'src' }],
+      },
+    },
+  },
+};
+```
+
+Your imports do not change:
+
+```js
+import page from './page.html';
+```
+
+> [!TIP]
+> While `experiments.html` is `'auto'` (the default since 5.109.0), any `module.rules` entry that still matches `.html` files with a loader or a `type` switches native HTML off for the whole build. To migrate one rule at a time, set `experiments.html: true` explicitly and give the rules that still use `html-loader` `type: 'javascript/auto'`, so the loader output is not parsed as HTML.
+
+## Migrating from `html-webpack-plugin`
+
+`html-webpack-plugin` is deprecated: native HTML replaces it. The plugin did two jobs: scaffolding a document around your bundles, and rendering a template. Native HTML splits them — [`output.html`](#2-a-generated-page-for-a-javascript-entry) scaffolds, and an [HTML entry point](#1-html-as-an-entry-point) or [`module.parser.html.template`](#templating) renders.
+
+### At a glance
+
+| `html-webpack-plugin`                    | Native equivalent                                                                 |
+| ---------------------------------------- | --------------------------------------------------------------------------------- |
+| no `template`                            | [`output.html: true`](/docs/api/options#outputhtml)                               |
+| `template`                               | use the file as an [HTML entry point](#1-html-as-an-entry-point)                  |
+| `templateContent` / `templateParameters` | [`module.parser.html.template`](#templating)                                      |
+| `filename`                               | [`output.htmlFilename`](/docs/api/options#outputhtmlfilename)                     |
+| `title`                                  | [`output.html.title`](/docs/api/options#outputhtmltitle)                          |
+| `meta`                                   | [`output.html.meta`](/docs/api/options#outputhtmlmeta)                            |
+| `base`                                   | [`output.html.base`](/docs/api/options#outputhtmlbase)                            |
+| `inject`                                 | [`output.html.inject`](/docs/api/options#outputhtmlinject)                        |
+| `scriptLoading`                          | [`output.html.scriptLoading`](/docs/api/options#outputhtmlscriptloading)          |
+| `favicon`                                | [`output.html.favicon`](/docs/api/options#outputhtmlfavicon)                      |
+| `publicPath`                             | [`output.publicPath`](/docs/api/options#outputpublicpath)                         |
+| `minify`                                 | [`optimization.minimize`](#minification)                                          |
+| `hash`                                   | `[contenthash]` in [`output.filename`](/docs/api/options#outputfilename)          |
+| `chunks` / `excludeChunks`               | one page per entrypoint; opt an entry out with the entry descriptor `html: false` |
+| several plugin instances (MPA)           | [several entries](#multi-page-application)                                        |
+| `chunksSortMode`                         | n/a — injection order follows the chunk graph                                     |
+| `cache`, `showErrors`, `xhtml`           | n/a                                                                               |
+| plugin hooks                             | [`HtmlModulesPlugin` hooks](#plugin-hooks)                                        |
+
+Companion plugins fold in too. Most of the popular ones are an option now; the rest are a few lines against the [`HtmlModulesPlugin` hooks](#rewriting-a-plugin-that-tapped-its-hooks):
+
+| Plugin                                                                                              | Instead                                                                                                                  |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `html-webpack-inline-source-plugin`                                                                 | [`output.html.inline`](#inlining-critical-chunks), or a `<!-- webpackInline: true -->` comment on the tag                |
+| `webpack-subresource-integrity`                                                                     | [`output.html.integrity`](#subresource-integrity-and-csp)                                                                |
+| `csp-html-webpack-plugin`, `strict-csp-html-webpack-plugin`                                         | [`output.html.csp`](#subresource-integrity-and-csp)                                                                      |
+| `preload-webpack-plugin`, `resource-hints-webpack-plugin`, `html-webpack-inject-preload`            | [`output.resourceHints`](#resource-hints), or the [`webpackPreload` / `webpackPrefetch`](#magic-comments) comments       |
+| `favicons-webpack-plugin`                                                                           | [`output.html.favicon` / `manifest`](#favicons-and-the-web-app-manifest)                                                 |
+| `html-webpack-injector`                                                                             | [`output.html.inject`](/docs/api/options#outputhtmlinject), or put the tag where you want it in an HTML entry            |
+| `html-webpack-include-assets-plugin`                                                                | write the tag in the page; mark files copied verbatim with `<!-- webpackIgnore: true -->`                                |
+| `html-webpack-exclude-assets-plugin`, `html-webpack-skip-assets-plugin`                             | nothing — a page carries what it references, and an entry opts out of a generated page with the descriptor `html: false` |
+| `html-webpack-harddisk-plugin`                                                                      | [`devServer.devMiddleware.writeToDisk`](/docs/api/options#devserver)                                                     |
+| `html-webpack-inject-attributes-plugin`, `webpack-nomodule-plugin`, `html-webpack-link-type-plugin` | the [`transformTags`](#rewriting-a-plugin-that-tapped-its-hooks) hook                                                    |
+| `inject-body-webpack-plugin`, `html-webpack-inline-style-plugin`, `html-webpack-inline-svg-plugin`  | write it in the page, or the [`transformHtml`](#rewriting-a-plugin-that-tapped-its-hooks) hook                           |
+| `appcache-webpack-plugin`                                                                           | n/a — AppCache was removed from browsers                                                                                 |
+
+### Without a template
+
+**Before**
+
+```js
+import HtmlWebpackPlugin from 'html-webpack-plugin';
+
+export default {
+  entry: { main: './src/main.js' },
+  plugins: [
+    new HtmlWebpackPlugin({
+      title: 'My App',
+      scriptLoading: 'defer',
+      favicon: './src/favicon.png',
+      meta: { viewport: 'width=device-width, initial-scale=1' },
+    }),
+  ],
+};
+```
+
+**After**
+
+```js
+export default {
+  entry: { main: './src/main.js' },
+  experiments: { html: true },
+  output: {
+    html: {
+      title: 'My App',
+      scriptLoading: 'defer',
+      favicon: './src/favicon.png',
+      meta: { viewport: 'width=device-width, initial-scale=1' },
+    },
+  },
+};
+```
+
+### With a template
+
+A template that only listed your bundles becomes the entry itself — write the `<script>` and `<link>` tags you actually want, pointing at your source files, and webpack rewrites them to the built assets:
+
+**Before**
+
+```js
+import HtmlWebpackPlugin from 'html-webpack-plugin';
+
+export default {
+  entry: { main: './src/main.js' },
+  plugins: [
+    new HtmlWebpackPlugin({
+      template: './src/index.html',
+      filename: 'index.html',
+    }),
+  ],
+};
+```
+
+```html
+<!-- src/index.html -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>My App</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- html-webpack-plugin injected the script here -->
+  </body>
+</html>
+```
+
+**After**
+
+```js
+export default {
+  entry: { index: './src/index.html' },
+  experiments: { html: true, css: true },
+};
+```
+
+```html
+<!-- src/index.html -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>My App</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
+```
+
+The page now says what it loads, so the `entry` list and the template no longer have to agree.
+
+> [!TIP]
+> Prefer to keep the JavaScript entry and have webpack inject into your existing template? Keep `output.html: true` and use [`module.parser.html.template`](#templating) to wrap the generated document — it receives the synthesized HTML and returns whatever should be parsed.
+
+### Multi-page application
+
+Instead of one plugin instance per page, use one entry per page:
+
+**Before**
+
+```js
+import HtmlWebpackPlugin from 'html-webpack-plugin';
+
+export default {
+  entry: { home: './src/home.js', about: './src/about.js' },
+  plugins: [
+    new HtmlWebpackPlugin({ filename: 'home.html', chunks: ['home'] }),
+    new HtmlWebpackPlugin({ filename: 'about.html', chunks: ['about'] }),
+  ],
+};
+```
+
+**After**
+
+```js
+export default {
+  entry: {
+    home: './src/home.html',
+    about: './src/about.html',
+  },
+  output: {
+    htmlFilename: '[name].html',
+  },
+  experiments: { html: true, css: true },
+};
+```
+
+Each page pulls in exactly the chunks it references, so `chunks` / `excludeChunks` have nothing left to do. The same works with generated pages — `output.html: true` plus one JavaScript entry per page.
+
+### Rewriting a plugin that tapped its hooks
+
+A plugin written against `html-webpack-plugin` does not run without it, but the hook it used has a counterpart on [`HtmlModulesPlugin`](#plugin-hooks):
+
+| `html-webpack-plugin`                   | `HtmlModulesPlugin`                                                                                                                                                           |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `beforeAssetTagGeneration`              | n/a — the tags come from the page and the chunk graph, so there is no asset list to edit up front                                                                             |
+| `alterAssetTags`, `alterAssetTagGroups` | [`transformTags`](/docs/api/classes/html.HtmlModulesPlugin) to change, remove or move existing tags, [`injectTags`](/docs/api/classes/html.HtmlModulesPlugin) to add new ones |
+| `afterTemplateExecution`                | [`module.parser.html.template`](#templating)                                                                                                                                  |
+| `beforeEmit`                            | [`transformHtml`](/docs/api/classes/html.HtmlModulesPlugin)                                                                                                                   |
+| `afterEmit`                             | [`htmlEmitted`](/docs/api/classes/html.HtmlModulesPlugin)                                                                                                                     |
+
+Both plugins hand you the hooks per compilation, so the shape of the plugin barely changes — swap `HtmlWebpackPlugin.getCompilationHooks(compilation)` for `compiler.webpack.html.HtmlModulesPlugin.getCompilationHooks(compilation)` and work with tag descriptors instead of the plugin's `assetTags`:
+
+```js
+class NoModulePlugin {
+  apply(compiler) {
+    compiler.hooks.compilation.tap('NoModulePlugin', compilation => {
+      const hooks =
+        compiler.webpack.html.HtmlModulesPlugin.getCompilationHooks(
+          compilation
+        );
+
+      // alterAssetTags: mutate what is already on the page
+      hooks.transformTags.tap('NoModulePlugin', tags => {
+        for (const tag of tags) {
+          if (tag.tag === 'script') {
+            tag.attrs.nomodule = true;
+          }
+        }
+      });
+
+      // beforeAssetTagGeneration: add tags of your own
+      hooks.injectTags.tap('NoModulePlugin', tags => {
+        tags.push({
+          tag: 'meta',
+          attrs: { name: 'theme-color', content: '#2b3a42' },
+        });
+        return tags;
+      });
+    });
+  }
+}
+```
+
+`transformTags` mutates in place (`attrs`, `remove: true`, `injectTo`), while `injectTags` and `transformHtml` are waterfalls — return the value you were given. Anything that only rewrites the final markup, such as inlining styles or injecting a snippet into `<body>`, is a one-line `transformHtml` tap.
+
+## All options with examples
+
+HTML is configured in four places: the [parser](#parser-options) and [generator](#generator-options) under `module`, the [output options](#output-options) that describe the emitted page, and the [minimizer](#minifier-options) options under `optimization`. The tables below list every option, with the reference entry linked from each name.
+
+### Parser options
+
+Set them globally under `module.parser.html`, or per rule with `parser` on a rule whose `type` is `html`.
+
+| Option                                              | Type                                                                               | Default      | Description                                                                        |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------- |
+| [`sources`](/docs/api/options#moduleparserhtml)     | `boolean \| Array<'...' \| SourceEntry>`                                           | `true`       | Which attribute values are treated as URLs and how each is bundled.                |
+| [`as`](/docs/api/options#moduleparserhtml)          | `'document' \| string`                                                             | `'document'` | Parse a full page, or the named element's inner HTML (a fragment).                 |
+| [`urlHints`](/docs/api/options#moduleparserhtml)    | `UrlHintRule[]`                                                                    | `[]`         | Default resource-hint rules for the assets this parser references.                 |
+| [`template`](/docs/api/options#moduleparserhtml)    | `(source, context) => string`                                                      | —            | Transform the HTML source before dependencies are extracted.                       |
+| [`chunkName`](/docs/api/options#moduleparserhtml)   | `string \| (data) => string`                                                       | —            | _(5.112.0+)_ Name the chunks the page creates.                                     |
+| [`cssModules`](/docs/api/options#moduleparserhtml)  | `{ attributes?: Record<string, 'class' \| 'id' \| 'ids' \| 'fragment' \| 'url'> }` | —            | _(5.113.0+)_ Extra attributes [CSS Modules in HTML](#css-modules-in-html) rewrite. |
+| [`parseErrors`](/docs/api/options#moduleparserhtml) | `boolean`                                                                          | `false`      | _(5.113.0+)_ Report HTML parse errors as build errors and warnings.                |
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true },
+  module: {
+    parser: {
+      html: {
+        sources: true,
+        as: 'document',
+        urlHints: [{ test: /\.woff2$/, preload: true, as: 'font' }],
+        template: source => source.replaceAll('{{title}}', 'My App'),
+      },
+    },
+  },
+};
+```
+
+#### Source entries
+
+Each entry in the `sources` array is either the string `'...'` (inline the built-in defaults) or an object:
+
+| Field       | Type                                                          | Required | Description                                                    |
+| ----------- | ------------------------------------------------------------- | -------- | -------------------------------------------------------------- |
+| `attribute` | `string`                                                      | yes      | The attribute whose value is a URL.                            |
+| `type`      | see [source types](#source-types), or `false`                 | yes      | How the value is parsed and bundled; `false` drops a built-in. |
+| `tag`       | `string`                                                      | no       | Tag name to match. Omit to match any element.                  |
+| `filter`    | `(attributes: Map<string, string>, value: string) => boolean` | no       | Return `false` to skip this entry for a given element.         |
+
+An array without `'...'` opts out of the built-in list entirely. Inline `<script>` and `<style>` bodies are processed whatever `sources` says; only `sources: false` turns URL extraction off completely.
+
+#### Source types
+
+| `type`                       | What the value is                    | How it is bundled                                                  |
+| ---------------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| `src`                        | one URL                              | Plain asset (`<img src>`)                                          |
+| `srcset`                     | a `srcset` candidate list            | Each URL as a plain asset                                          |
+| `css-url`                    | a CSS value containing `url(...)`    | Each reference as a plain asset (an SVG presentation attribute)    |
+| `script`                     | a URL                                | Classic chunk entry, like `<script src>`                           |
+| `script-module`              | a URL                                | ES module chunk entry, like `<script type="module" src>`           |
+| `stylesheet`                 | a URL                                | CSS chunk entry, like `<link rel="stylesheet">`                    |
+| `html`                       | a URL                                | Another page, bundled and emitted; the attribute gets its filename |
+| `stylesheet-style`           | a full stylesheet                    | CSS pipeline; the processed CSS replaces the attribute's content   |
+| `stylesheet-style-attribute` | a declaration list (like `style=""`) | CSS pipeline, as a block's contents                                |
+| `srcdoc`                     | an entity-encoded HTML document      | HTML pipeline; the processed HTML replaces the attribute's content |
+| `false`                      | —                                    | Disables a built-in source for that `tag` / `attribute` pair       |
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true, css: true },
+  module: {
+    parser: {
+      html: {
+        sources: [
+          '...',
+          { tag: 'img', attribute: 'data-src', type: 'src' },
+          { tag: 'img', attribute: 'data-srcset', type: 'srcset' },
+          { tag: 'a', attribute: 'href', type: 'html' },
+          { tag: 'my-widget', attribute: 'styles', type: 'stylesheet-style' },
+          {
+            tag: 'my-widget',
+            attribute: 'css',
+            type: 'stylesheet-style-attribute',
+          },
+          { tag: 'template', attribute: 'data-html', type: 'srcdoc' },
+          { tag: 'circle', attribute: 'fill', type: 'css-url' },
+          { attribute: 'data-worker', type: 'script-module' },
+          // Keep the defaults but stop treating `<img src>` as a URL.
+          { tag: 'img', attribute: 'src', type: false },
+        ],
+      },
+    },
+  },
+};
+```
+
+### Generator options
+
+| Option                                             | Type                  | Default                                        | Description                                                                |
+| -------------------------------------------------- | --------------------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
+| [`extract`](/docs/api/options#modulegeneratorhtml) | `boolean \| 'inline'` | `true` for HTML entries, `false` when imported | Whether the processed HTML is emitted as a standalone `.html` output file. |
+
+`'inline'` processes the HTML and hands it back for write-back into the document that holds it — what an `<iframe srcdoc>` needs — without emitting a file of its own.
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true },
+  module: {
+    rules: [
+      // A partial imported from JS: string only, no file.
+      {
+        test: /\.partial\.html$/i,
+        type: 'html',
+        generator: { extract: false },
+      },
+      // A page imported from JS that should still be emitted.
+      {
+        test: /\.page\.html$/i,
+        type: 'html',
+        generator: { extract: true },
+      },
+    ],
+  },
+};
+```
+
+### Output options
+
+Everything under [`output.html`](/docs/api/options#outputhtml) describes the page webpack generates for a JavaScript entrypoint. Authored pages keep their own markup — of these, `title`, `meta` and `base` are added only where the page lacks them, `inject`, `inline`, `integrity` and `csp` affect what is injected into them, and `scriptLoading` applies to generated pages only.
+
+| Option                                                                  | Type                                         | Default                                  | Description                                                |
+| ----------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------- |
+| [`title`](/docs/api/options#outputhtmltitle)                            | `string`                                     | —                                        | The page `<title>`. Skipped when the page has one.         |
+| [`meta`](/docs/api/options#outputhtmlmeta)                              | `object`                                     | —                                        | `<meta>` tags; `charset` and `og:` keys are special-cased. |
+| [`base`](/docs/api/options#outputhtmlbase)                              | `string \| { href, target }`                 | —                                        | A `<base>` element. Skipped when the page has one.         |
+| [`inject`](/docs/api/options#outputhtmlinject)                          | `'body' \| 'head' \| false`                  | `'body'` (`'head'` with `output.module`) | Where injected chunk tags go.                              |
+| [`scriptLoading`](/docs/api/options#outputhtmlscriptloading)            | `'auto' \| 'defer' \| 'blocking'`            | `'auto'`                                 | How injected `<script>` tags load.                         |
+| [`inline`](/docs/api/options#outputhtmlinline)                          | `boolean \| 'script' \| 'style' \| RegExp[]` | `false`                                  | Inline matching chunks into the page.                      |
+| [`favicon`](/docs/api/options#outputhtmlfavicon)                        | `boolean \| string \| object \| function`    | `false`                                  | Icon `<link>`s; every icon is emitted as a hashed asset.   |
+| [`manifest`](/docs/api/options#outputhtmlmanifest)                      | `false \| string \| object \| function`      | `false`                                  | A web app manifest to link, or to serialize and emit.      |
+| [`integrity`](/docs/api/options#outputhtmlintegrity)                    | `boolean \| string[] \| function`            | `false`                                  | Subresource Integrity attributes on injected tags.         |
+| [`csp`](/docs/api/options#outputhtmlcsp)                                | `boolean \| { policy, hashFunction, nonce }` | `false`                                  | A `<meta http-equiv="Content-Security-Policy">`.           |
+| [`output.htmlFilename`](/docs/api/options#outputhtmlfilename)           | `string \| function`                         | `output.filename` with `.html`           | Filename template for initial pages.                       |
+| [`output.htmlChunkFilename`](/docs/api/options#outputhtmlchunkfilename) | `string \| function`                         | `output.chunkFilename` with `.html`      | Filename template for on-demand pages.                     |
+
+```js displayName="webpack.config.js"
+export default {
+  entry: { main: './src/main.js' },
+  experiments: { html: true, css: true },
+  output: {
+    htmlFilename: '[name].html',
+    htmlChunkFilename: 'pages/[name].[contenthash].html',
+    crossOriginLoading: 'anonymous',
+    html: {
+      title: 'My App',
+      meta: { viewport: 'width=device-width, initial-scale=1' },
+      base: { href: '/app/', target: '_self' },
+      inject: 'head',
+      scriptLoading: 'defer',
+      inline: [/^runtime/],
+      favicon: { icon: './src/favicon.svg' },
+      manifest: { name: 'My App', short_name: 'App' },
+      integrity: ['sha384'],
+      csp: { policy: { 'img-src': ["'self'", 'data:'] } },
+    },
+  },
+};
+```
+
+The `favicon`, `manifest` and `integrity` options also take a function, which is how a multi-page build varies them per page or per asset:
+
+```js
+export default {
+  experiments: { html: true },
+  output: {
+    html: {
+      favicon: name => `./src/icons/${name}.svg`,
+      manifest: name => (name === 'app' ? './src/app.webmanifest' : false),
+      // Skip SRI for the chunks a CDN rewrites.
+      integrity: ({ filename }) =>
+        filename.startsWith('vendor/') ? false : ['sha384'],
+    },
+  },
+};
+```
+
+Per-entry overrides use the [entry descriptor](/docs/api/options#entry) `html` option, which takes the same values and merges over `output.html` option by option:
+
+```js
+export default {
+  entry: {
+    app: './src/app.js',
+    admin: { import: './src/admin.js', html: { title: 'Admin', csp: true } },
+    worker: { import: './src/worker.js', html: false },
+  },
+  output: { html: { title: 'My App' } },
+  experiments: { html: true },
+};
+```
+
+> [!TIP]
+> `inline` is resolved once per generated page, so it can only be set on `output.html`.
+
+### Resource-hint options
+
+[`output.resourceHints`](/docs/api/options#outputresourcehints) accepts the `initial` value directly as a shorthand, or the full object:
+
+| Option                  | Type                                                                             | Default                                 | Description                                                                   |
+| ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------- |
+| `initial`               | `boolean \| 'preload' \| 'prefetch' \| 'none' \| HtmlResourceHint[] \| function` | `true` for ESM output, else `false`     | Hints for the entry's initial dependency chunks.                              |
+| `urlHints`              | `UrlHintRule[]`                                                                  | `[]`                                    | Project-wide rules for URL-referenced assets, applied to every parser.        |
+| `preconnect`            | `boolean`                                                                        | `false`                                 | Preconnect to a cross-origin `output.publicPath` origin.                      |
+| `dedupe`                | `boolean`                                                                        | `false`                                 | Skip a runtime-injected prefetch for a chunk the document already hints.      |
+| `modulePreloadPolyfill` | `boolean`                                                                        | from `output.environment.modulePreload` | Inject the inline `<link rel="modulepreload">` polyfill into extracted pages. |
+| `manifest`              | `string`                                                                         | —                                       | Emit the resolved hints per entrypoint as a JSON asset at this path.          |
+
+`'none'` is the hard off switch — no `<link>` anywhere, and empty stats and manifest. `false` only disables the chunk hints, leaving `urlHints` and magic comments working.
+
+Each descriptor in an `initial` array (and in `output.resourceHints` used as an array) is an `HtmlResourceHint`:
+
+| Field           | Type                                                                           | Description                                                          |
+| --------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `rel`           | `'preload' \| 'prefetch' \| 'modulepreload' \| 'preconnect' \| 'dns-prefetch'` | Required — the hint's `rel`.                                         |
+| `href`          | `string`                                                                       | A literal URL, used verbatim.                                        |
+| `chunk`         | `string`                                                                       | A chunk name; its emitted URL is resolved for you.                   |
+| `entry`         | `string`                                                                       | An entrypoint name; expands to one hint per initial chunk.           |
+| `as`            | `string`                                                                       | The `as` attribute; defaults to `script` for chunk/entry references. |
+| `type`          | `string`                                                                       | The MIME type.                                                       |
+| `media`         | `string`                                                                       | The `media` attribute.                                               |
+| `crossorigin`   | `boolean \| 'anonymous' \| 'use-credentials'`                                  | CORS mode; `true` means `anonymous`.                                 |
+| `fetchPriority` | `'low' \| 'high' \| 'auto'`                                                    | The `fetchpriority` attribute.                                       |
+| `integrity`     | `boolean`                                                                      | Follows `output.html.integrity`; `false` opts this hint out.         |
+
+Exactly one of `href` / `chunk` / `entry` names the target; a descriptor that resolves to nothing is dropped silently.
+
+A `UrlHintRule` — used by `output.resourceHints.urlHints` and by every parser's `urlHints` — matches assets by request and sets what a magic comment would:
+
+| Field                          | Type                                 | Description                                                              |
+| ------------------------------ | ------------------------------------ | ------------------------------------------------------------------------ |
+| `test` / `include` / `exclude` | `RuleSetCondition`                   | Matched against the asset's request. Omit all three to match everything. |
+| `preload` / `prefetch`         | `boolean`                            | Which hint to emit for matching assets.                                  |
+| `as`, `type`, `media`          | `string`                             | Attributes for the emitted `<link>`.                                     |
+| `fetchPriority`                | `'low' \| 'high' \| 'auto' \| false` | The `fetchpriority` attribute.                                           |
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true },
+  output: {
+    module: true,
+    resourceHints: {
+      initial: true,
+      preconnect: true,
+      dedupe: true,
+      modulePreloadPolyfill: false,
+      manifest: 'resource-hints.json',
+      urlHints: [
+        { test: /\.woff2$/, preload: true, as: 'font', type: 'font/woff2' },
+        {
+          include: /\/hero\//,
+          preload: true,
+          as: 'image',
+          media: '(min-width: 800px)',
+        },
+        {
+          test: /\.png$/,
+          exclude: /\/hero\//,
+          prefetch: true,
+          fetchPriority: 'low',
+        },
+      ],
+    },
+  },
+};
+```
+
+An explicit magic comment always beats a rule, and a rule beats the defaults. The resolved list for each entrypoint is readable from [`stats`](/docs/api/options#stats) as `entrypoints[name].resourceHints`, which is what the `manifest` asset serializes for a server-side renderer.
+
+### Minifier options
+
+Every option of [`optimization.minimize.html`](/docs/api/options#optimizationminimizehtml), grouped by whether it is on by default. The ones that are off change what a script, a selector or a byte-for-byte comparison reads back, so they are opt-in.
+
+**On by default**
+
+| Option                          | Type                                                         | Default   | Description                                                                       |
+| ------------------------------- | ------------------------------------------------------------ | --------- | --------------------------------------------------------------------------------- |
+| `collapseBooleanAttributes`     | `boolean \| 'all'`                                           | `true`    | `disabled="disabled"` becomes the bare name; `'all'` rewrites any value.          |
+| `comments`                      | `boolean \| 'all' \| 'some' \| string \| RegExp \| function` | `'some'`  | Which comments survive — `'some'` keeps none, since HTML comments are inert.      |
+| `normalizeAttributeQuotes`      | `boolean`                                                    | `true`    | Use whichever delimiters cost least.                                              |
+| `normalizeEnumeratedAttributes` | `boolean`                                                    | `true`    | Fold an enumerated value to the keyword it names.                                 |
+| `normalizeListAttributes`       | `boolean`                                                    | `true`    | Normalize list-shaped values (`class`, `rel`, `srcset`, viewport `content`).      |
+| `normalizeNumericAttributes`    | `boolean`                                                    | `true`    | Write an integer attribute the one way its rules read it.                         |
+| `normalizeUrlAttributes`        | `boolean`                                                    | `true`    | _(5.111.0+)_ Drop the whitespace around a URL value (`href`, `src`, `action`, …). |
+| `removeImpliedTags`             | `boolean \| 'smart' \| 'all'`                                | `'smart'` | How much of the `<html>` / `<head>` / `<body>` shell may be implied.              |
+| `removeOptionalTags`            | `boolean`                                                    | `true`    | Leave out other tags the parser can imply.                                        |
+
+**Off by default**
+
+| Option                      | Type                                                         | Default     | Why it is opt-in                                                                                                                        |
+| --------------------------- | ------------------------------------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `collapseWhitespace`        | `boolean \| 'conservative' \| 'smart' \| 'all'`              | `false`     | `textContent` and a `white-space: pre` rule the minifier cannot see read the collapsed runs back; `true` means `'conservative'`.        |
+| `extractComments`           | `boolean \| 'all' \| 'some' \| string \| RegExp \| function` | `undefined` | _(5.112.0+)_ Moves legal comments into `[file].LICENSE.txt`, leaving a banner comment at the end of the page.                           |
+| `mergeScripts`              | `boolean`                                                    | `false`     | _(5.111.0+)_ Removes elements, so `document.scripts` differs, and a later body's `var` declarations become visible to the earlier ones. |
+| `mergeStyles`               | `boolean`                                                    | `false`     | Removes elements, so `document.styleSheets` and `style:nth-child()` differ.                                                             |
+| `minifyConditionalComments` | `boolean`                                                    | `false`     | The body is minified as if it started a document, not where the comment sits.                                                           |
+| `removeEmptyAttributes`     | `boolean`                                                    | `false`     | An attribute selector matches on presence, so `[class]` stops matching.                                                                 |
+| `removeEmptyElements`       | `boolean`                                                    | `false`     | CSS the minifier cannot see may give an empty element a size or a `::before`.                                                           |
+| `removeRedundantAttributes` | `boolean \| 'smart' \| 'all'`                                | `false`     | Dropping an attribute changes `getAttribute` and attribute selectors.                                                                   |
+| `sortAttributes`            | `boolean`                                                    | `false`     | A script reading `element.attributes` back sees the new order.                                                                          |
+| `sortTokenLists`            | `boolean`                                                    | `false`     | A script reading `className` or `rel` back sees the new order.                                                                          |
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  experiments: { html: true, css: true },
+  optimization: {
+    minimize: {
+      html: {
+        collapseWhitespace: 'smart',
+        comments: /^!/,
+        removeImpliedTags: 'all',
+        removeRedundantAttributes: 'smart',
+        removeEmptyAttributes: true,
+        removeEmptyElements: true,
+        mergeStyles: true,
+        sortAttributes: true,
+        sortTokenLists: true,
+      },
+    },
+  },
+};
+```
+
+> [!TIP]
+> A `comments` predicate runs in the minimizer's worker pool and is passed to it as source, so it must not close over anything outside itself.
+
+### Magic comments
+
+An HTML comment placed immediately before a tag configures that tag alone:
+
+| Comment                                 | Effect                                                             |
+| --------------------------------------- | ------------------------------------------------------------------ |
+| `<!-- webpackIgnore: true -->`          | Leave the tag's URLs untouched.                                    |
+| `<!-- webpackChunkName: "name" -->`     | _(5.112.0+)_ Name the chunk the tag creates.                       |
+| `<!-- webpackInline: true -->`          | Inline the referenced chunk into the page (`false` opts back out). |
+| `<!-- webpackPreload: true -->`         | Set the next referenced asset's hint to `preload`.                 |
+| `<!-- webpackPrefetch: true -->`        | Set it to `prefetch`.                                              |
+| `<!-- webpackFetchPriority: "high" -->` | Set the hint's `fetchpriority`.                                    |
+
+The hint comments set the same fields a [`urlHints`](#resource-hint-options) rule would and win over one. The resolved hints for each entrypoint are emitted as `<link>` tags in the extracted page's `<head>` and exposed through `stats.entrypoints[name].resourceHints`.
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- webpackPreload: true -->
+    <link rel="stylesheet" href="./critical.css" />
+  </head>
+  <body>
+    <!-- webpackIgnore: true -->
+    <script src="https://cdn.example.com/analytics.js"></script>
+
+    <!-- webpackInline: true -->
+    <script src="./bootstrap.js"></script>
+
+    <!-- webpackPrefetch: true -->
+    <!-- webpackFetchPriority: "low" -->
+    <img src="./below-the-fold.avif" alt="" />
+  </body>
+</html>
+```
+
+## Popular examples
+
+### Single-page app with hashed assets
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  entry: './src/index.html',
+  output: {
+    filename: 'js/[name].[contenthash].js',
+    cssFilename: 'css/[name].[contenthash].css',
+    assetModuleFilename: 'assets/[name].[contenthash][ext]',
+    htmlFilename: '[name].html',
+    clean: true,
+  },
+  experiments: { html: true, css: true },
+};
+```
+
+### Inline the runtime chunk
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  entry: { main: './src/main.js' },
+  optimization: { runtimeChunk: 'single' },
+  output: {
+    html: {
+      inline: [/^runtime/],
+    },
+  },
+  experiments: { html: true, css: true },
+};
+```
+
+Inlining the runtime removes one blocking request; `inline: 'style'` does the same for every CSS chunk.
+
+### A page per locale
+
+```js displayName="webpack.config.js"
+import { fileURLToPath } from 'node:url';
+
+const locales = ['en', 'de', 'fr'];
+const greetings = { en: 'Hello', de: 'Hallo', fr: 'Bonjour' };
+
+export default locales.map(locale => ({
+  name: locale,
+  entry: { [locale]: './src/index.html' },
+  output: {
+    path: fileURLToPath(new URL(`./dist/${locale}`, import.meta.url)),
+    htmlFilename: 'index.html',
+  },
+  module: {
+    parser: {
+      html: {
+        template: source =>
+          source
+            .replaceAll('{{lang}}', locale)
+            .replaceAll('{{greeting}}', greetings[locale]),
+      },
+    },
+  },
+  experiments: { html: true, css: true },
+}));
+```
+
+### Strict CSP with hashed inline scripts
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  entry: './src/index.html',
+  output: {
+    crossOriginLoading: 'anonymous',
+    html: {
+      integrity: true,
+      csp: true,
+    },
+  },
+  experiments: { html: true, css: true },
+};
+```
+
+`csp: true` writes a strict baseline (`script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `base-uri 'self'`) and appends a `sha256` hash for each inline `<script>` / `<style>` so your own inline code keeps running.
+
+### An installable PWA
+
+```js displayName="webpack.config.js"
+export default {
+  entry: { main: './src/main.js' },
+  output: {
+    html: {
+      title: 'My App',
+      meta: { viewport: 'width=device-width, initial-scale=1' },
+      favicon: './src/icon.svg',
+      manifest: {
+        name: 'My App',
+        short_name: 'App',
+        start_url: '/',
+        display: 'standalone',
+        background_color: '#ffffff',
+        icons: [
+          { src: './src/icon-192.png', sizes: '192x192' },
+          { src: './src/icon-512.png', sizes: '512x512' },
+        ],
+      },
+    },
+  },
+  experiments: { html: true },
+};
+```
+
+See [Progressive Web Application](/guides/modern-web/progressive-web-application) for the service worker half.
+
+### HTML partials rendered at runtime
+
+```js displayName="src/index.js"
+import card from './card.partial.html';
+
+document.querySelector('#list').insertAdjacentHTML('beforeend', card);
+```
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { html: true },
+  module: {
+    rules: [
+      {
+        test: /\.partial\.html$/i,
+        type: 'html',
+        parser: { as: 'template' },
+        generator: { extract: false },
+      },
+    ],
+  },
+};
+```
+
+### Lazy-loaded page fragments
+
+```js
+const template = await import('./modal.partial.html');
+
+document.body.insertAdjacentHTML('beforeend', template.default);
+```
+
+The fragment's own `<img>` and inline `<style>` are bundled and resolved just like a static import's, and only fetched when the dynamic import runs.
+
+### Development server
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'development',
+  entry: './src/index.html',
+  devServer: {
+    hot: true,
+  },
+  experiments: { html: true, css: true },
+};
+```
+
+The emitted page is served from the build output, so there is no template to keep in sync with a static `index.html`, and edits to the page, its styles and its scripts are all hot-applied.
+
+## Limitations
+
+Native HTML is stable and on by default. It is not a clone of `html-webpack-plugin`: the deprecated plugin's options that a native build does not need are intentionally not supported, and anything else that does not work as documented is a bug — please [report it](https://github.com/webpack/webpack/issues).
+
+- `html-webpack-plugin`'s `chunksSortMode`, `xhtml`, `showErrors` and `cache` are not supported, by design.
+- Template-engine loaders that return a JavaScript function (`pug-loader`, `ejs-loader`, …) are replaced by the synchronous [`template`](#templating) hook rather than being reused as-is. Loaders that return HTML text [chain in front of native HTML](#loaders-that-output-html).
+- `html-loader`'s `sources.scriptingEnabled` (parsing `<noscript>` content as markup) has no native switch.
+- [Module concatenation](/docs/api/options#optimizationconcatenatemodules) is disabled for HTML modules while HMR is active, because each module needs its own `module.hot` scope.
+
+## Frequently asked questions
+
+### Do I still need `html-webpack-plugin`?
+
+No. Since webpack 5.109.0, webpack builds pages itself: point an [`entry` at an `.html` file](#1-html-as-an-entry-point), or set [`output.html: true`](#2-a-generated-page-for-a-javascript-entry) to generate a page for a JavaScript entry. `html-webpack-plugin` is deprecated; the options of it that a native build does not need, such as `chunksSortMode` and `xhtml`, are intentionally not supported. Plugins that tapped its hooks need a native equivalent or a [short rewrite](#rewriting-a-plugin-that-tapped-its-hooks) onto webpack's own hooks. See [Migrating from `html-webpack-plugin`](#migrating-from-html-webpack-plugin).
+
+### Do I still need `html-loader`?
+
+No. [Importing an `.html` file from JavaScript](#3-html-imported-from-javascript) gives you the processed HTML as a string, with the URLs in [the attributes webpack knows](#what-webpack-bundles-from-a-page) bundled — [add more](#customizing-which-attributes-are-urls), such as `<a href>`, through `sources`. `html-loader` is deprecated. See [Migrating from `html-loader`](#migrating-from-html-loader).
+
+### How does my page load the CSS?
+
+Let webpack build the page: an HTML entry or `output.html` (webpack 5.108.0 or later) adds a `<link rel="stylesheet">` for every CSS chunk the page needs — unless you set [`output.html.inject: false`](/docs/api/options#outputhtmlinject), which leaves the tags to you. With the default CSS output, a static page that only loads the JavaScript bundle stays unstyled unless it links the emitted `.css` file itself; with [`exportType: 'style'`](/guides/modern-web/native-css#output-modes-exporttype) the bundle injects the styles and no link is needed.
+
+### How do I use Pug, Handlebars or markdown?
+
+A synchronous template engine plugs into the [`template`](#templating) hook. A loader that outputs HTML text, such as a Markdown converter, chains in front of `type: 'html'` — see [Loaders that output HTML](#loaders-that-output-html).
+
+### Do I need `html-minimizer-webpack-plugin`?
+
+No, on webpack 5.110.0 or later. Whenever webpack minimizes — `optimization.minimize`, on by default in `mode: 'production'` — it [minifies HTML](#minification) itself, including inline `<style>` and `style=""`. A custom `optimization.minimizer` list must keep `'...'` for that.
+
+### Do I need to set `experiments.html: true`?
+
+Before webpack 5.109.0, yes — it defaulted to `false`. From 5.109.0 on, only when one of your own `module.rules` gives `.html` files a loader or a `type`, or when you want `.html` to win over `.js` during resolution — so that `entry: './src'` picks `src/index.html` over `src/index.js` (see [HTML as an entry point](#1-html-as-an-entry-point)). Otherwise the `'auto'` default turns built-in HTML on.
+
+## Further reading
+
+- [`experiments.html`](/docs/api/options#experimentshtml) — the flag and everything it unlocks
+- [`output.html`](/docs/api/options#outputhtml) — every generated-page option
+- [`module.parser.html`](/docs/api/options#moduleparserhtml) — parser options
+- [`module.generator.html.extract`](/docs/api/options#modulegeneratorhtml) — when a page is emitted
+- [Native CSS](/guides/modern-web/native-css) — the CSS half of the same effort

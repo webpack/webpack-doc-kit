@@ -5,7 +5,7 @@ authors: pksjce,bebraw,tashian,skipjack,AnayaDesign,avivkeller,alexander-akait
 
 # Integrations
 
-Let's start by clearing up a common misconception. webpack is a module bundler like [Browserify](http://browserify.org/) or [Brunch](https://brunch.io/). It is _not_ a task runner like [Make](https://www.gnu.org/software/make/), [Grunt](https://gruntjs.com/), or [Gulp](https://gulpjs.com/). Task runners automate common development tasks such as linting, building, or testing your project. Compared with bundlers, task runners operate at a higher level. You can still benefit from their higher-level tooling while leaving the problem of bundling to webpack.
+Let's start by clearing up a common misconception. webpack is a module bundler like [Browserify](https://browserify.org/) or [Brunch](https://brunch.io/). It is _not_ a task runner like [Make](https://www.gnu.org/software/make/), [Grunt](https://gruntjs.com/), or [Gulp](https://gulpjs.com/). Task runners automate common development tasks such as linting, building, or testing your project. Compared with bundlers, task runners operate at a higher level. You can still benefit from their higher-level tooling while leaving the problem of bundling to webpack.
 
 Bundlers help you prepare your JavaScript and stylesheets for deployment, transforming them into a format suitable for the browser. For example, JavaScript can be [minified](/docs/plugins/minimizer-webpack-plugin) or [split into chunks](/guides/optimization/code-splitting) and [lazy-loaded](/guides/optimization/code-splitting/lazy-loading) to improve performance. Bundling is one of the most important challenges in web development, and solving it well removes a great deal of pain from the process.
 

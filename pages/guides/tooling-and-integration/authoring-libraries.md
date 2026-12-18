@@ -126,6 +126,35 @@ When bundling a library, it's a good idea to generate source maps. They let cons
 > [!TIP]
 > Setting `devtool` to `'source-map'` generates a separate `.map` file alongside your bundle. Be sure to publish this `.map` file too, so consumers can use it for debugging.
 
+### Adding source maps
+
+When bundling a library, it is recommended to generate source maps. Source maps
+allow consumers of your library to debug your original source code rather than
+the minified bundle. This can be done using the
+[`devtool`](/docs/api/options#devtool) option:
+
+```diff displayName="webpack.config.js"
+  import path from 'node:path';
+  import { fileURLToPath } from 'node:url';
+
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+
+  export default {
+    entry: './src/index.js',
++   devtool: 'source-map',
+    output: {
+      path: path.resolve(__dirname, 'dist'),
+      filename: 'webpack-numbers.js',
+    },
+  };
+```
+
+> [!TIP]
+> Using `'source-map'` as the `devtool` value generates a separate `.map` file
+> alongside your bundle. Make sure to also publish this `.map` file so consumers
+> can use it for debugging.
+
 ## Expose the library
 
 So far this matches how you'd bundle an application. Here's where things differ: we need to expose the entry point's exports through the [`output.library`](/docs/api/options#outputlibrary) option.
@@ -316,4 +345,4 @@ The `main` key refers to the [standard from `package.json`](https://docs.npmjs.c
 You can now [publish it as an npm package](https://docs.npmjs.com/getting-started/publishing-npm-packages) and find it on [unpkg.com](https://unpkg.com/#/) to distribute it to your users.
 
 > [!TIP]
-> To expose stylesheets associated with your library, use the [`MiniCssExtractPlugin`](/docs/plugins/mini-css-extract-plugin). Users can then consume and load them as they would any other stylesheet.
+> To expose stylesheets associated with your library, import the CSS from your entry and let webpack's [built-in CSS support](/guides/modern-web/native-css) extract it — the emitted `.css` file is named by [`output.cssFilename`](/docs/api/options#outputcssfilename), and users consume and load it as they would any other stylesheet.

@@ -87,21 +87,27 @@ With that in place, let's update our entry script to use one of these new method
 
 Note that we **did not `import` the `square` method** from the `src/math.js` module. That function is what's known as "dead code": an unused `export` that should be dropped. Now let's run our npm script, `npm run build`, and inspect the output bundle:
 
-```js displayName="dist/bundle.js (around lines 90 - 100)"
-/* 1 */
-/***/ (function (module, __webpack_exports__, __webpack_require__) {
-  'use strict';
+```js displayName="dist/bundle.js (around lines 5 - 25)"
+/***/ "./src/math.js"
+/*!*********************!*\
+  !*** ./src/math.js ***!
+  \*********************/
+(__unused_webpack___webpack_module__, __webpack_exports__, __webpack_require__) {
 
-  /* unused harmony export square */
-  /* harmony export (immutable) */ __webpack_exports__.a = cube;
-  function square(x) {
-    return x * x;
-  }
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   cube: () => (/* binding */ cube)
+/* harmony export */ });
+/* unused harmony export square */
+function square(x) {
+  return x * x;
+}
 
-  function cube(x) {
-    return x * x * x;
-  }
-});
+function cube(x) {
+  return x * x * x;
+}
+
+
+/***/ }
 ```
 
 Note the `unused harmony export square` comment above. If you look at the code below it, you'll notice that `square` is not imported, yet it is still included in the bundle. We'll fix that in the next section.
@@ -136,7 +142,7 @@ If your code does have side effects, you can provide an array instead:
 The array accepts simple glob patterns to the relevant files. It uses [glob-to-regexp](https://github.com/fitzgen/glob-to-regexp) under the hood (it supports `*`, `**`, `{a,b}`, and `[a-z]`). Patterns like `*.css`, which don't include a `/`, are treated like `**/*.css`.
 
 > [!TIP]
-> Any imported file is subject to tree shaking. This means that if you use something like `css-loader` and import a CSS file, it must be added to the side-effects list so it isn't unintentionally dropped in production mode:
+> Any imported file is subject to tree shaking. A CSS file imported for its side effect alone must be added to the side-effects list so it isn't unintentionally dropped in production mode:
 
 ```json
 {
@@ -286,6 +292,16 @@ In this case, only four modules end up in the bundle:
 After this optimization, other optimizations can still apply. For example, the `buttonFrom` and `buttonsFrom` exports from `Button.js` are unused too. The `usedExports` optimization will pick that up, and terser may be able to drop some statements from the module.
 
 Module concatenation also applies, so these four modules plus the entry module (and probably more dependencies) can be concatenated. **`index.js` ends up generating no code.**
+
+_Available since webpack 5.113.0._
+
+CommonJS modules take part too. A module whose top level only assigns pure values to `exports.x`, `module.exports` or `Object.defineProperty(exports, …)`, and only `require()`s side-effect-free modules, is itself treated as side-effect free, so it is dropped when nothing uses its exports — no `sideEffects` flag needed:
+
+```js
+// constants.js — dropped when nothing reads it
+exports.API_URL = '/api';
+exports.TIMEOUT = 5000;
+```
 
 ## Full example: understanding side effects with CSS files
 
@@ -515,7 +531,7 @@ export default {
 ```
 
 > [!TIP]
-> Note that the `--optimize-minimize` flag can also be used to enable `TerserPlugin`.
+> Note that the `--optimization-minimize` flag can also be used to enable `TerserPlugin`.
 
 With that squared away, run `npm run build` again and see what's changed.
 

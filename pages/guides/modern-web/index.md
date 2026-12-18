@@ -68,7 +68,7 @@ Splitting alone does not change **browser** rules: the tag name must still be re
 
 ### Approach
 
-Enable [ES module output](/docs/api/options#outputmodule) (`experiments.outputModule` and `output.module`), set [`externalsType: "module"`](/docs/api/options#externalstype) for static imports, and list each bare specifier in `externals` using the same string the browser will resolve via the import map.
+Enable [ES module output](/docs/api/options#outputmodule) (`output.module`), set [`externalsType: "module"`](/docs/api/options#externalstype) for static imports, and list each bare specifier in `externals` using the same string the browser will resolve via the import map.
 
 ```js displayName="webpack.config.js"
 import path from 'node:path';
@@ -79,9 +79,6 @@ const __dirname = path.dirname(__filename);
 
 export default {
   mode: 'production',
-  experiments: {
-    outputModule: true,
-  },
   entry: './src/index.js',
   externalsType: 'module',
   externals: {
@@ -126,7 +123,7 @@ The order matters: the import map must come before your bundle.
 ```
 
 > [!WARNING]
-> [`experiments.outputModule`](/docs/api/options#experimentsoutputmodule) and [`output.module`](/docs/api/options#outputmodule) are still experimental. Check the latest [webpack release notes](https://github.com/webpack/webpack/releases) before relying on them in production.
+> Check the latest [webpack release notes](https://github.com/webpack/webpack/releases) for the current state of [`output.module`](/docs/api/options#outputmodule) before relying on it in production.
 
 ### Limitations and future work
 
@@ -153,7 +150,6 @@ npm install workbox-webpack-plugin workbox-precaching --save-dev
 ```js displayName="webpack.config.js"
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import HtmlWebpackPlugin from 'html-webpack-plugin';
 import { InjectManifest } from 'workbox-webpack-plugin';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -161,13 +157,23 @@ const __dirname = path.dirname(__filename);
 
 export default {
   entry: './src/index.js',
+  experiments: {
+    html: true,
+  },
   output: {
     filename: '[name].[contenthash].js',
+    htmlFilename: 'index.html',
     path: path.resolve(__dirname, 'dist'),
     clean: true,
+    html: {
+      title: 'PWA + content hashes',
+      meta: {
+        charset: 'utf8',
+        viewport: 'width=device-width, initial-scale=1',
+      },
+    },
   },
   plugins: [
-    new HtmlWebpackPlugin({ title: 'PWA + content hashes' }),
     new InjectManifest({
       swSrc: path.resolve(__dirname, 'src/service-worker.js'),
       swDest: 'service-worker.js',

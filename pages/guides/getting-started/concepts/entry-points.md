@@ -12,18 +12,18 @@ In simple terms, an entry point tells webpack where to start building its intern
 The result of this process is later written to disk according to the `output` configuration, which controls where and how the bundled files are emitted.
 
 > [!TIP]
-> When you run webpack without a configuration file, the entry defaults to `'./src/index.js'`. If that file is missing — even when your `src/` directory exists — webpack throws:
+> When you run webpack without a configuration file, the entry defaults to `'./src'`, which webpack resolves to `./src/index.js` through `resolve.mainFiles` and `resolve.extensions`. If that file is missing — even when your `src/` directory exists — webpack throws:
 >
-> **`ERROR in Entry module not found: Error: Can't resolve './src'`**
+> **`Module not found: Error: Can't resolve './src' in '/path/to/project'`**
 >
-> The error mentions `'./src'` rather than `'./src/index.js'` because webpack resolves the directory first and then fails to find `index.js` inside it. To use a different entry filename, configure the `entry` option as shown in the sections below.
+> The error names `'./src'` because that is the actual entry request; `index.js` is only the default file looked up inside it. To use a different entry filename, configure the `entry` option as shown in the sections below.
 
 ## Single entry (shorthand) syntax
 
-Usage: `entry: string | [string]`
+Usage: `entry: string | string[]`
 
 - `string`: a single entry file.
-- `[string]`: multiple entry files.
+- `string[]`: multiple entry files.
 
 ```js displayName="webpack.config.js"
 export default {
@@ -67,12 +67,12 @@ The single entry syntax is a great choice when you want to quickly set up a webp
 
 ## Object syntax
 
-Usage: `entry: { <entryChunkName> string | [string] } | {}`
+Usage: `entry: Record<entryChunkName, string | string[]>`
 
-- `<entryChunkName>`: the name of the entry chunk.
+- `entryChunkName`: the name of the entry chunk.
 - `string`: a single entry file.
-- `[string]`: multiple entry files.
-- `{}`: an empty object.
+- `string[]`: multiple entry files.
+- `{}`: an empty object is also accepted.
 
 ```js displayName="webpack.config.js"
 export default {

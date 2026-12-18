@@ -60,6 +60,9 @@ export default {
 };
 ```
 
+> [!TIP]
+> Some dependencies ship syntax your target browsers cannot parse, and those do have to go through the loader. Add them to `include` one by one instead of transforming all of `node_modules` — see [dependencies that ship modern syntax](/guides/modules-and-dependencies/ecma-script-modules#dependencies-that-ship-modern-syntax).
+
 ### Bootstrap
 
 Every loader and plugin adds to startup time. Keep the number of tools you rely on to a minimum.

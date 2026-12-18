@@ -63,17 +63,17 @@ Set `mode` to either [`production`](/docs/api/options#mode) or [`development`](/
 
 Update the following options to their new form (if you use them):
 
-- `optimization.hashedModuleIds: true` → `optimization.moduleIds: 'hashed'`
+- `optimization.hashedModuleIds: true` → `optimization.moduleIds: 'deterministic'` (`'hashed'` still works, but is deprecated and logs a warning)
 - `optimization.namedChunks: true` → `optimization.chunkIds: 'named'`
 - `optimization.namedModules: true` → `optimization.moduleIds: 'named'`
 - `NamedModulesPlugin` → `optimization.moduleIds: 'named'`
 - `NamedChunksPlugin` → `optimization.chunkIds: 'named'`
-- `HashedModuleIdsPlugin` → `optimization.moduleIds: 'hashed'`
+- `HashedModuleIdsPlugin` → `optimization.moduleIds: 'deterministic'`
 - `optimization.noEmitOnErrors: false` → `optimization.emitOnErrors: true`
 - `optimization.occurrenceOrder: true` → `optimization: { chunkIds: 'total-size', moduleIds: 'size' }`
 - `optimization.splitChunks.cacheGroups.vendors` → `optimization.splitChunks.cacheGroups.defaultVendors`
 - `optimization.splitChunks.cacheGroups.test(module, chunks)` → `optimization.splitChunks.cacheGroups.test(module, { chunkGraph, moduleGraph })`
-- `Compilation.entries` → `Compilation.entryDependencies`
+- `Compilation.entries` (array of entry modules) → `Compilation.entries` is now a `Map<string, EntryData>`; read an entry's dependencies via `compilation.entries.get(name).dependencies`
 - `serve` → removed in favor of [`DevServer`](/docs/api/options#devserver)
 - [`Rule.query`](/docs/api/options#modulerules) (deprecated since v3) → `Rule.options` / `UseEntry.options`
 - `Rule.loaders` → [`Rule.use`](/docs/api/options#modulerules)
@@ -177,7 +177,7 @@ If you were unable to upgrade some plugins or loaders to their latest versions i
 If you were importing WebAssembly, follow this two-step process:
 
 - Enable the deprecated spec by setting `experiments.syncWebAssembly: true`, which reproduces the webpack 4 behavior.
-- After successfully migrating to webpack 5, switch to `experiments: { asyncWebAssembly: true }` to use the up-to-date WASM integration spec.
+- After successfully migrating to webpack 5, remove `experiments.syncWebAssembly` again. Since webpack 5.109.0 `experiments.asyncWebAssembly` defaults to `'auto'`, which enables the up-to-date WASM integration spec unless `syncWebAssembly` is set or a `module.rules` rule matches `.wasm` files. On older webpack 5 versions, set `experiments: { asyncWebAssembly: true }` explicitly.
 
 Reconsider `optimization.splitChunks`:
 
@@ -337,4 +337,4 @@ webpack 5 ships with a built-in [`this.getOptions`](/docs/api/loaders/types#geto
 - `this.getOptions` is available since webpack 5.
 - It supports JSON rather than JSON5 as a query string: `?{arg:true}` → `?{"arg":true}`. Using JSON5 should be considered deprecated and documented as such in each loader's documentation, in favor of JSON.
 - [`loader-utils`](https://github.com/webpack/loader-utils) had specific behavior for parsing query strings (`true`, `false`, and `null` were parsed as primitives rather than strings). This is no longer the case for the new built-in `this.getOptions` method, which uses Node.js's native [`querystring`](https://nodejs.org/api/querystring.html) parsing. You can still add custom handling for these cases in your loader's code after calling `this.getOptions`.
-- The schema argument is optional for the new `this.getOptions` method, but we strongly recommend adding schema validation for your loader's options. The `title` field in the schema can customize the validation error message; for example, `"title": "My Loader ooooptions"` produces errors like `Invalid ooooptions object. My Loader has been initialised using an ooooptions object that does not match the API schema. - ooooptions.foo.bar.baz should be a string.`
+- The schema argument is optional for the new `this.getOptions` method, but we strongly recommend adding schema validation for your loader's options. The `title` field in the schema can customize the validation error message; for example, `"title": "My Loader ooooptions"` produces errors like `Invalid ooooptions object. My Loader has been initialized using an ooooptions object that does not match the API schema. - ooooptions.foo.bar.baz should be a string.`

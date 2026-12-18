@@ -58,7 +58,21 @@ By the way, if you've already created a separate repository and package for your
 > [!TIP]
 > You can use [`webpack-defaults` package](https://github.com/webpack-contrib/webpack-defaults) to generate boilerplate code necessary to start writing your loader.
 
-## Simple Usage
+### Changes to a loader need a restart
+
+> [!WARNING]
+> Editing a loader's own source while a build is watching does **not** change the output. Restart the build process.
+
+This catches most people developing a loader against a demo project, and neither half of it fails loudly:
+
+- **The edit does not trigger a rebuild.** webpack records the loader's path in the module's `buildDependencies`, which invalidate the [persistent cache](/docs/api/options#cachetype) on the next start — the watcher only watches file, context and missing dependencies, so nothing rebuilds when the loader file changes.
+- **Forcing a rebuild does not help either.** webpack loads a loader with `require()` (or `import()` for an ESM loader) once, and Node caches that module for the life of the process. A module rebuilt after the edit is handed the _old_ loader function and produces the old output, with no error and no warning.
+
+So calling `this.addDependency(__filename)` in your loader is not a workaround. It does what it says — the loader file is now watched, and editing it rebuilds the modules that use it — but that rebuild still runs the loader code the process loaded at startup, which is worse than not rebuilding at all: the build reports work it did not really redo.
+
+Develop the loader against its own tests instead, where each run is a fresh process (see [Testing](#testing)), and restart webpack when you want to see a change in the demo — `nodemon --watch loaders -- node_modules/.bin/webpack serve` or an equivalent wrapper makes that automatic.
+
+## Simple usage
 
 When a single loader is applied to the resource, the loader is called with only one parameter – a string containing the content of the resource file.
 
@@ -107,7 +121,7 @@ export default function (source) {
   return `${prefix}\n${source}`;
 }
 
-export function pitch(remainingRequest, precedingRequest, data) {
+export function pitch(remainingRequest, previousRequest, data) {
   // Pitch phase — runs left to right before normal loaders
   data.value = '/* processed by my-loader */';
 }
@@ -167,7 +181,8 @@ Take the case of rendering a template file with data specified via loader option
 
 - `pug-loader`: Convert template to a module that exports a function.
 - `apply-loader`: Executes the function with loader options and returns raw HTML.
-- `html-loader`: Accepts HTML and outputs a valid JavaScript module.
+
+Webpack takes it from there: the HTML that falls out of the chain is handled by [built-in HTML support](/guides/modern-web/native-html), so nothing needs to turn it into a module.
 
 > [!TIP]
 > The fact that loaders can be chained also means they don't necessarily have to output JavaScript. As long as the next loader in the chain can handle its output, the loader can return any type of module.
@@ -217,11 +232,11 @@ export default function (source) {
 
 ### Data Sharing
 
-In webpack, loaders can be chained together and share data with subsequent loaders in the chain. To achieve this, you can pass data along with the content (source code) using the `this.callback` method in raw loaders. In the default exported function of a raw loader, you can pass data using the fourth argument of `this.callback`.
+In webpack, loaders can be chained together and share data with subsequent loaders in the chain. To achieve this, you can pass data along with the content (source code) using the `this.callback` method. In the default exported function of a loader, you can pass data using the fourth argument of `this.callback`.
 
 ```js
 export default function (source) {
-  const options = getOptions(this);
+  const options = this.getOptions();
   // Pass data using the fourth argument of this.callback
   this.callback(null, `export default ${JSON.stringify(source)}`, null, {
     some: data,
@@ -231,7 +246,49 @@ export default function (source) {
 
 In the example above, `some` property in the fourth argument of `this.callback` is used to pass data to the next chained loader.
 
-### Loader Dependencies
+### Sharing data with a plugin
+
+A loader can only return module source, so a loader that extracts something else — style fragments to concatenate, icons to pack into a sprite — needs another way to hand that to the plugin which emits the combined asset. Store it on the module's `buildInfo`:
+
+```js displayName="loader.js"
+export default function (source) {
+  this._module.buildInfo.myLoaderData = collectIcons(source);
+  return source;
+}
+```
+
+The plugin then reads it back off the modules of the compilation:
+
+```js displayName="plugin.js"
+compiler.hooks.thisCompilation.tap('MyPlugin', compilation => {
+  compilation.hooks.processAssets.tap(
+    {
+      name: 'MyPlugin',
+      stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL,
+    },
+    () => {
+      const collected = [];
+
+      for (const module of compilation.modules) {
+        const data = module.buildInfo.myLoaderData;
+        if (data) collected.push(...data);
+      }
+
+      compilation.emitAsset(
+        'sprite.svg',
+        new compiler.webpack.sources.RawSource(buildSprite(collected))
+      );
+    }
+  );
+});
+```
+
+`buildInfo` is serialized together with the module, so the data survives the [persistent cache](/docs/api/options#cachetype) and is still there on a build where the loader itself never runs again. That is the reason to use it rather than a variable in the loader's own module scope, which a cached build leaves empty. Only store plain, serializable values there, and namespace the property so two loaders don't collide.
+
+> [!WARNING]
+> `this._module` is not part of the documented loader context. It is what loader/plugin pairs in the ecosystem use, and it is unlikely to disappear, but treat it as an internal.
+
+### Loader dependencies
 
 If a loader uses external resources (i.e. by reading from filesystem), they **must** indicate it. This information is used to invalidate cacheable loaders and recompile in watch mode. Here's a brief example of how to accomplish this using the `addDependency` method:
 
@@ -262,12 +319,38 @@ This can be done in one of two ways:
 - By transforming them to `require` statements.
 - Using the `this.resolve` function to resolve the path.
 
-The `css-loader` is a good example of the first approach. It transforms dependencies to `require`s, by replacing `@import` statements with a `require` to the other stylesheet and `url(...)` with a `require` to the referenced file.
+A CSS loader is a good example of the first approach: it transforms dependencies to `require`s, replacing `@import` statements with a `require` to the other stylesheet and `url(...)` with a `require` to the referenced file. Webpack now does this itself — see [Native CSS](/guides/modern-web/native-css).
 
 In the case of the `less-loader`, it cannot transform each `@import` to a `require` because all `.less` files must be compiled in one pass for variables and mixin tracking. Therefore, the `less-loader` extends the less compiler with custom path resolving logic. It then takes advantage of the second approach, `this.resolve`, to resolve the dependency through webpack.
 
 > [!TIP]
 > If the language only accepts relative urls (e.g. `url(file)` always refers to `./file`), you can use the `~` convention to specify references to installed modules (e.g. those in `node_modules`). In the case of `url`, that would look something like `url('~some-library/image.jpg')`.
+
+### Hot Module Replacement
+
+A loader takes part in [HMR](/guides/getting-started/concepts/hot-module-replacement) through the code it generates: webpack replaces a changed module at runtime, and the generated module decides what to do with the new version by calling `module.hot.accept`. A loader that produces a side effect — installing a stylesheet, registering a template, seeding a store — has to emit that call itself, or an edit to one of its files will reload the whole page instead of being applied in place.
+
+[`this.hot`](/docs/api/interfaces/HotModuleReplacementPluginLoaderContext) tells you whether that is worth emitting: it is `true` only when [`HotModuleReplacementPlugin`](/docs/api/classes/HotModuleReplacementPlugin) is applied, so guard the extra code with it and keep production output clean.
+
+```js
+export default function (source) {
+  const installed = `install(${JSON.stringify(transform(source))});`;
+
+  if (!this.hot) return installed;
+
+  return `${installed}
+if (import.meta.webpackHot) {
+  import.meta.webpackHot.accept();
+}`;
+}
+```
+
+Accepting in the generated module — rather than leaving it to whoever imports it — is what keeps an update from bubbling up to the entry point and forcing a full reload.
+
+Prefer `import.meta.webpackHot` over `module.hot` in generated code: webpack recognizes it whether the module ends up auto-detected or [strict ESM](/guides/modules-and-dependencies/ecma-script-modules#flagging-modules-as-esm), while `module.hot` is unavailable in a strict ESM module — it compiles to a reference to an undefined `module`, which builds without an error and throws at runtime. A loader does not control which of the two its output becomes, since that follows from the file it processes.
+
+> [!TIP]
+> `this.hot` says nothing about the loader's own source, which is not hot-reloadable — see [changes to a loader need a restart](#changes-to-a-loader-need-a-restart).
 
 ### Common Code
 
@@ -380,7 +463,7 @@ Our loader will process `.txt` files and replace any instance of `[name]` with t
 export default function loader(source) {
   const options = this.getOptions();
 
-  source = source.replaceAll(/\[name\]/, options.name);
+  source = source.replaceAll('[name]', options.name);
 
   return `export default ${JSON.stringify(source)}`;
 }

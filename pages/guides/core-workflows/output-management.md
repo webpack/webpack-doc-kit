@@ -8,7 +8,7 @@ authors: skipjack,TheDutchCoder,sudarsangp,JGJP,EugeneHlushko,AnayaDesign,chenxs
 > [!TIP]
 > This guide builds on the code examples from the [Asset Management](/guides/core-workflows/asset-management) guide.
 
-So far we've manually listed every asset in our `index.html` file. As an application grows, and once you start [using hashes in filenames](/guides/optimization/caching) and outputting [multiple bundles](/guides/optimization/code-splitting), maintaining `index.html` by hand becomes difficult. Fortunately, a few plugins make this much easier to manage.
+So far we've manually listed every asset in our `index.html` file. As an application grows, and once you start [using hashes in filenames](/guides/optimization/caching) and outputting [multiple bundles](/guides/optimization/code-splitting), maintaining `index.html` by hand becomes difficult. Fortunately, webpack can take the page over for you.
 
 ## Preparation
 
@@ -115,7 +115,7 @@ webpack 5.x.x compiled successfully in 1996 ms
 
 webpack generates `print.bundle.js` and `index.bundle.js`, both of which we referenced in `index.html`. Open `index.html` in your browser and click the button to see what happens.
 
-But what if we renamed one of our entry points, or added a new one? The generated bundles would be renamed on the next build, yet `index.html` would still reference the old names. Let's fix that with [`HtmlWebpackPlugin`](https://www.npmjs.com/package/html-webpack-plugin).
+But what if we renamed one of our entry points, or added a new one? The generated bundles would be renamed on the next build, yet `index.html` would still reference the old names. Let's fix that by handing the page to webpack.
 
 > [!TIP]
 > If you inspected `print.bundle.js`, you might have noticed that it does not contain the `printMe` function. Instead, it contains only an [IIFE](/guides/getting-started/concepts/why-webpack#iifes--immediately-invoked-function-expressions) with no observable side effects.
@@ -124,60 +124,93 @@ But what if we renamed one of our entry points, or added a new one? The generate
 >
 > By contrast, since `index.js` imports and uses `printMe`, webpack includes that function directly in `index.bundle.js`. Remember that webpack is a module _bundler_, so `index.bundle.js` contains all the code it needs to run rather than unresolved import statements.
 >
-> The multiple entry points here exist solely to demonstrate output management and `HtmlWebpackPlugin`. In a real project, you'd typically avoid creating a separate entry point for a utility module like this. If you do have multiple entry points that share dependencies, see [Prevent Duplication](/guides/optimization/code-splitting/#prevent-duplication) in the Code Splitting guide.
+> The multiple entry points here exist solely to demonstrate output management. In a real project, you'd typically avoid creating a separate entry point for a utility module like this. If you do have multiple entry points that share dependencies, see [Prevent Duplication](/guides/optimization/code-splitting/#prevent-duplication) in the Code Splitting guide.
 
-## Setting up `HtmlWebpackPlugin`
+## Making the page an entry point
 
-First install the plugin and adjust `webpack.config.js`:
+Webpack understands HTML natively behind [`experiments.html`](/docs/api/options#experimentshtml): point [`entry`](/docs/api/options#entry) at an `.html` file and the page joins the build. Every `<script src>` it references becomes part of the module graph, and the emitted page has those URLs rewritten to the generated filenames — so the page and the bundles cannot drift apart.
 
-```bash
-npm install --save-dev html-webpack-plugin
+Move `index.html` out of `dist/` and into `src/`, next to the files it refers to:
+
+**project**
+
+```diff
+  webpack-demo
+  ├── package.json
+  ├── package-lock.json
+  ├── webpack.config.js
+  ├── /dist
+  ├── /src
++ │   ├── index.html
+  │   ├── index.js
+  │   ├── print.js
+  └── /node_modules
 ```
+
+```diff displayName="src/index.html"
+ <!DOCTYPE html>
+ <html>
+   <head>
+     <meta charset="utf-8" />
+     <title>Output Management</title>
+-    <script src="./print.bundle.js"></script>
++    <script src="./print.js"></script>
+   </head>
+   <body>
+-    <script src="./index.bundle.js"></script>
++    <script src="./index.js"></script>
+   </body>
+ </html>
+```
+
+The tags point at the files you actually wrote, not at build output. Now adjust the config to build the page rather than the two scripts:
 
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
-+import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
-   entry: {
-     index: './src/index.js',
-     print: './src/print.js',
-   },
-+  plugins: [
-+    new HtmlWebpackPlugin({
-+      title: 'Output Management',
-+    }),
-+  ],
+-  entry: {
+-    index: './src/index.js',
+-    print: './src/print.js',
+-  },
++  entry: './src/index.html',
++  experiments: {
++    html: true,
++  },
    output: {
      filename: '[name].bundle.js',
++    htmlFilename: '[name].html',
      path: path.resolve(__dirname, 'dist'),
    },
  };
 ```
 
-Before building, note that by default `HtmlWebpackPlugin` generates its own `index.html` file, even though we already have one in `dist/`. This means it will replace our `index.html` with a freshly generated one. Let's see what happens when we run `npm run build`:
+There is no list of entry points to keep in sync any more — the page states which scripts it needs, and [`output.htmlFilename`](/docs/api/options#outputhtmlfilename) says where the built page goes. Let's see what `npm run build` generates now:
 
 ```bash
 ...
 [webpack-cli] Compilation finished
-asset index.bundle.js 69.5 KiB [compared for emit] [minimized] (name: index) 1 related asset
-asset print.bundle.js 316 bytes [compared for emit] [minimized] (name: print)
-asset index.html 253 bytes [emitted]
-runtime modules 1.36 KiB 7 modules
-cacheable modules 530 KiB
-  ./src/index.js 406 bytes [built] [code generated]
-  ./src/print.js 83 bytes [built] [code generated]
-  ./node_modules/lodash/lodash.js 530 KiB [built] [code generated]
-webpack 5.x.x compiled successfully in 2189 ms
+asset main1.bundle.js 69.1 KiB [emitted] [minimized] 1 related asset
+asset main.bundle.js 1.39 KiB [emitted] [minimized]
+asset index.html 183 bytes [emitted] [minimized] (auxiliary name: main)
+runtime modules 3.13 KiB 6 modules
+cacheable modules 534 KiB (javascript) 213 bytes (html)
+  modules by path ./src/*.js 487 bytes
+    ./src/index.js 403 bytes [built] [code generated]
+    ./src/print.js 84 bytes [built] [code generated]
+  ./src/index.html 213 bytes [built] [code generated]
+  ./node_modules/lodash/lodash.js 533 KiB [built] [code generated]
+webpack 5.x.x compiled successfully in 3064 ms
 ```
 
-If you open `index.html` in your editor, you'll see that `HtmlWebpackPlugin` created an entirely new file and added all the bundles automatically.
+Webpack has written `dist/index.html` for you, with both `<script>` tags rewritten to the bundles it just emitted. Rename an entry, add a script tag, or turn on hashed filenames, and the page follows along on the next build.
 
-To learn more about the features and options that `HtmlWebpackPlugin` provides, read up on it in the [`HtmlWebpackPlugin`](https://github.com/jantimon/html-webpack-plugin) repository.
+> [!TIP]
+> The page itself emits no JavaScript, so the scripts it pulls in take the entry's filename: `main.bundle.js` for the first, `main1.bundle.js` for the second. If you would rather keep named JavaScript entries and have webpack scaffold a document around each one, set [`output.html`](/docs/api/options#outputhtml) instead; the [Native HTML](/guides/modern-web/native-html) guide walks through both models, along with titles, meta tags, favicons and templating.
 
 ## Cleaning up the `/dist` folder
 
@@ -188,23 +221,18 @@ In general, it's good practice to clean the `/dist` folder before each build so 
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
-   entry: {
-     index: './src/index.js',
-     print: './src/print.js',
+   entry: './src/index.html',
+   experiments: {
+     html: true,
    },
-   plugins: [
-     new HtmlWebpackPlugin({
-       title: 'Output Management',
-     }),
-   ],
    output: {
      filename: '[name].bundle.js',
+     htmlFilename: '[name].html',
      path: path.resolve(__dirname, 'dist'),
 +    clean: true,
    },

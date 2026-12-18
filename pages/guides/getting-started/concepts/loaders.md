@@ -9,19 +9,19 @@ Loaders are transformations applied to the source code of a module. They let you
 
 ## Example
 
-For instance, you can use loaders to tell webpack to load a CSS file or to convert TypeScript to JavaScript. Start by installing the loaders you need:
+For example, you can use loaders to compile Sass to CSS or to convert TypeScript to JavaScript. To do this, you would start by installing the loaders you need:
 
 ```bash
-npm install --save-dev css-loader ts-loader
+npm install --save-dev sass-loader ts-loader
 ```
 
-Then instruct webpack to use [`css-loader`](/docs/loaders/css-loader) for every `.css` file and [`ts-loader`](https://github.com/TypeStrong/ts-loader) for every `.ts` file:
+And then instruct webpack to use the [`sass-loader`](/docs/loaders/sass-loader) for every `.scss` file and the [`ts-loader`](https://github.com/TypeStrong/ts-loader) for all `.ts` files:
 
 ```js displayName="webpack.config.js"
 export default {
   module: {
     rules: [
-      { test: /\.css$/, use: 'css-loader' },
+      { test: /\.scss$/, use: 'sass-loader', type: 'css/auto' },
       { test: /\.ts$/, use: 'ts-loader' },
     ],
   },
@@ -29,7 +29,7 @@ export default {
 ```
 
 > [!TIP]
-> Although the examples above use a loader to load CSS files, webpack has an experimental option ([`experiments.css`](https://webpack.js.org/configuration/experiments/)) that lets webpack process CSS and automatically inject the styles into the webpage.
+> Plain `.css` files need no loader at all: webpack's built-in CSS support, on by default, parses, extracts and minifies CSS itself — see [`experiments.css`](/docs/api/options#experimentscss) and the [Native CSS](/guides/modern-web/native-css) guide. A preprocessor still needs its loader, and `type: 'css/auto'` hands what the loader produces to webpack's CSS pipeline.
 
 ## Using loaders
 
@@ -42,24 +42,24 @@ There are two ways to use loaders in your application:
 
 [`module.rules`](/docs/api/options#modulerules) lets you specify several loaders within your webpack configuration. This is a concise way to declare loaders, helps keep your code clean, and gives you a full overview of each loader.
 
-Loaders are evaluated and executed from right to left (or from bottom to top). In the example below, execution starts with `sass-loader`, continues with `css-loader`, and finally ends with `style-loader`. See [Loader features](#loader-features) for more information about loader order.
+Loaders are evaluated/executed from right to left (or from bottom to top). In the example below execution starts with sass-loader and ends with postcss-loader. See ["Loader Features"](/guides/getting-started/concepts/loaders#loader-features) for more information about loaders order.
 
 ```js
 export default {
   module: {
     rules: [
       {
-        test: /\.css$/,
+        test: /\.scss$/,
         use: [
-          { loader: 'style-loader' },
+          { loader: 'postcss-loader' },
           {
-            loader: 'css-loader',
+            loader: 'sass-loader',
             options: {
-              modules: true,
+              sourceMap: true,
             },
           },
-          { loader: 'sass-loader' },
         ],
+        type: 'css/auto',
       },
     ],
   },
@@ -74,7 +74,7 @@ You can specify loaders directly in an `import` statement, or in any equivalent 
 > The `loader1!loader2!./file` syntax is shown here only for illustration. In most projects, prefer configuring loaders via `module.rules` and importing styles for their side effects (for example, `import "./styles.css"`).
 
 ```js
-import * as styles from 'style-loader!css-loader?modules!./styles.css';
+import * as styles from 'postcss-loader!sass-loader!./styles.scss';
 ```
 
 You can override any loaders, preLoaders, and postLoaders from the [configuration](/docs/api/options) by prefixing the inline `import` statement:
@@ -82,19 +82,19 @@ You can override any loaders, preLoaders, and postLoaders from the [configuratio
 - Prefixing with `!` disables all configured normal loaders:
 
   ```js
-  import * as styles from '!style-loader!css-loader?modules!./styles.css';
+  import * as styles from '!postcss-loader!sass-loader!./styles.scss';
   ```
 
 - Prefixing with `!!` disables all configured loaders (preLoaders, loaders, and postLoaders):
 
   ```js
-  import * as styles from '!!style-loader!css-loader?modules!./styles.css';
+  import * as styles from '!!postcss-loader!sass-loader!./styles.scss';
   ```
 
 - Prefixing with `-!` disables all configured preLoaders and loaders, but not postLoaders:
 
   ```js
-  import * as styles from '-!style-loader!css-loader?modules!./styles.css';
+  import * as styles from '-!postcss-loader!sass-loader!./styles.scss';
   ```
 
 Options can be passed as a query parameter, such as `?key=value&foo=bar`, or as a JSON object, such as `?{"key":"value","foo":"bar"}`.
@@ -104,7 +104,7 @@ Options can be passed as a query parameter, such as `?key=value&foo=bar`, or as 
 
 ## Loader features
 
-- Loaders can be chained. Each loader in the chain applies its transformations to the processed resource. A chain is executed in reverse order: the first loader passes its result (the resource with its transformations applied) to the next one, and so on. webpack expects the last loader in the chain to return JavaScript.
+- Loaders can be chained. Each loader in the chain applies transformations to the processed resource. A chain is executed in reverse order. The first loader passes its result (resource with applied transformations) to the next one, and so forth. Finally, webpack expects the last loader in the chain to return content that matches the module's `type`: JavaScript for `javascript/*` modules, CSS for `css/*`, JSON for `json` and raw content for `asset/*`.
 - Loaders can be synchronous or asynchronous.
 - Loaders run in Node.js and can do anything that's possible there.
 - Loaders can be configured with an `options` object. Setting options with `query` parameters is still supported but deprecated.

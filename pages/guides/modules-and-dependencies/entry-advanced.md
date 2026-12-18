@@ -27,11 +27,9 @@ console.log('account page type');
 // account page individual styles
 ```
 
-As a best practice, we'll use [`MiniCssExtractPlugin`](/docs/plugins/mini-css-extract-plugin) in `production` mode for the CSS.
+Webpack extracts CSS on its own, so `sass-loader` is the only loader needed — give the rule a [CSS module type](/guides/modern-web/native-css#css-module-types) and webpack takes it from there.
 
 ```js displayName="webpack.config.js"
-import MiniCssExtractPlugin from 'mini-css-extract-plugin';
-
 export default {
   mode: process.env.NODE_ENV,
   entry: {
@@ -40,27 +38,20 @@ export default {
   },
   output: {
     filename: '[name].js',
+    cssFilename: '[name].css',
   },
   module: {
     rules: [
       {
         test: /\.scss$/,
-        use: [
-          // fallback to style-loader in development
-          process.env.NODE_ENV !== 'production'
-            ? 'style-loader'
-            : MiniCssExtractPlugin.loader,
-          'css-loader',
-          'sass-loader',
-        ],
+        use: ['sass-loader'],
+        type: 'css/auto',
       },
     ],
   },
-  plugins: [
-    new MiniCssExtractPlugin({
-      filename: '[name].css',
-    }),
-  ],
+  experiments: {
+    css: true,
+  },
 };
 ```
 

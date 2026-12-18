@@ -152,7 +152,7 @@ First, we'll tweak our directory structure slightly, separating the "source" cod
        └── index.js
 ```
 
-The `dist` directory is build output, so in a mature project you usually do not hand-edit files there. We are moving `index.html` into `dist` for now only as temporary scaffolding, so the browser has an HTML file that loads the first generated bundle. Later, in [another guide](/guides/core-workflows/output-management/#setting-up-htmlwebpackplugin), we'll generate `index.html` rather than edit it manually. Once that's done, it should be safe to empty the `dist` directory and regenerate all the files within it.
+The `dist` directory is build output, so in a mature project you usually do not hand-edit files there. We are moving `index.html` into `dist` for now only as temporary scaffolding, so the browser has an HTML file that loads the first generated bundle. Later, in [another guide](/guides/core-workflows/output-management/#making-the-page-an-entry-point), we'll generate `index.html` rather than edit it manually. Once that's done, it should be safe to empty the `dist` directory and regenerate all the files within it.
 
 To bundle the `lodash` dependency with `index.js`, we'll need to install the library locally:
 
@@ -249,7 +249,7 @@ The [`import`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference
 
 Behind the scenes, webpack analyzes your module graph and bundles the modules into code the browser can load in the right order. It handles module syntax such as `import` and `export`, and supports various other module syntaxes as well.
 
-Note that webpack will not alter any code other than `import` and `export` statements. If you're using other [ES2015 features](http://es6-features.org/), make sure to use a transpiler such as [Babel](https://babeljs.io/) via webpack's [loader system](/guides/getting-started/concepts/loaders).
+Note that webpack will not alter any code other than `import` and `export` statements. If you're using other [ES2015 features](https://rse.github.io/es6-features/), make sure to use a transpiler such as [Babel](https://babeljs.io/) via webpack's [loader system](/guides/getting-started/concepts/loaders).
 
 ## Using a configuration
 

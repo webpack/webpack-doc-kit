@@ -159,7 +159,8 @@
         {
           "link": "/guides/optimization/build-performance",
           "label": "Build Performance"
-        }
+        },
+        { "link": "/guides/optimization/minification", "label": "Minification" }
       ]
     },
     {
@@ -167,6 +168,11 @@
       "items": [
         { "link": "/guides/modern-web", "label": "Overview" },
         { "link": "/guides/modern-web/native-css", "label": "Native CSS" },
+        {
+          "link": "/guides/modern-web/css-browser-targets",
+          "label": "CSS Browser Targets"
+        },
+        { "link": "/guides/modern-web/native-html", "label": "Native HTML" },
         {
           "link": "/guides/modern-web/progressive-web-application",
           "label": "Progressive Web Application"
@@ -235,6 +241,10 @@
         {
           "link": "/guides/contributing/writers-guide",
           "label": "Writer's Guide"
+        },
+        {
+          "link": "/guides/contributing/codebase-overview",
+          "label": "Codebase Overview"
         },
         {
           "link": "/guides/contributing/writing-a-loader",

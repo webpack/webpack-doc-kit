@@ -163,24 +163,73 @@ export default {
 
 CommonJS syntax is not available in ESM: `require`, `module`, `exports`, `__filename`, and `__dirname`.
 
-When importing from a CommonJS module inside ESM, only the `default` export is available — that is, the entire `module.exports` object:
+When webpack bundles a CommonJS module imported from ESM, both the `default`
+import (the entire `module.exports` object) and named imports (its properties) work:
 
 ```js
 // esm-consumer.js (ESM)
 import cjs from './cjs-module.js';
-// named imports from CJS don't work
-import { foo } from './cjs-module.js'; // undefined
+import { foo } from './cjs-module.js';
 
 // cjs-module.js (CommonJS)
 module.exports = { foo: 1, bar: 2 };
 
-console.log(cjs.foo); // works — cjs is the whole exports object
+console.log(cjs.foo); // 1 - cjs is the whole exports object
+console.log(foo); // 1 - named imports read properties of module.exports
 ```
 
-This strict behavior applies when webpack treats the **imported** module as CommonJS. If that module itself uses ESM `export` syntax, webpack auto-detects it as ESM and named imports work normally. This commonly affects projects that mix `.js` files in a project that has `"type": "module"` set: webpack may treat some files as ESM while third-party packages in `node_modules` remain CommonJS.
+This interop applies when webpack treats the **imported** module as CommonJS.
+If that module itself uses ESM `export` syntax, webpack will auto-detect it as ESM
+and use its exports directly. This commonly affects projects that mix `.js` files
+in a project that has `'type': 'module'` set - webpack may treat some files as
+ESM while third-party packages in `node_modules` remain CommonJS.
 
 > [!TIP]
-> To get named exports from CommonJS modules, consider migrating to ESM or using [`@babel/plugin-transform-modules-commonjs`](https://babeljs.io/docs/babel-plugin-transform-modules-commonjs).
+> This is webpack's bundling behavior. When Node.js itself loads a CommonJS module from ESM, named imports only work if Node.js can detect them statically; otherwise only the `default` import is available. In that case, consider migrating to ESM or using [`@babel/plugin-transform-modules-commonjs`](https://babeljs.io/docs/babel-plugin-transform-modules-commonjs).
+
+## Dependencies that ship modern syntax
+
+webpack bundles the code of a dependency as it finds it. [`target`](/docs/api/options#target) and your browserslist configuration constrain the runtime code webpack _generates_ — they never downlevel the syntax you or a package wrote. So a package published with arrow functions, optional chaining or class fields reaches the browser exactly as published, and an older browser fails on it at parse time, with an error pointing into the bundle rather than at the package.
+
+This became more common with webpack 5, which resolves the [`exports` field](/guides/modules-and-dependencies/package-exports), so a package that offers both a legacy and a modern build now hands webpack the modern one by default.
+
+There are two ways out, and they are not exclusive.
+
+**Transpile the dependency.** Guides — this site's [build performance](/guides/optimization/build-performance#loaders) page included — recommend keeping loaders off `node_modules`, which is the right default: it is the bulk of the code and the slowest part to transform. Rather than dropping that rule, carve out the packages that need it:
+
+```js
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export default {
+  module: {
+    rules: [
+      {
+        test: /\.m?js$/,
+        include: [
+          path.resolve(__dirname, 'src'),
+          // plus the dependencies that are not ES5
+          /node_modules[\\/](pkg-a|pkg-b)[\\/]/,
+        ],
+        loader: 'babel-loader',
+      },
+    ],
+  },
+};
+```
+
+The [condition grammar](/docs/api/options#modulerules) also expresses this the other way round — `exclude: { and: [/node_modules/], not: [/node_modules[\\/]pkg-a[\\/]/] }` skips `node_modules` except for one package.
+
+> [!TIP]
+> A package whose files mix CommonJS and ESM needs `sourceType: 'unambiguous'` in the Babel options, otherwise Babel treats every file as one or the other and the wrong half breaks.
+
+**Or resolve a different build of it.** When the package still publishes an ES5 bundle under another condition or field, point webpack at it instead of transpiling — see [`resolve.conditionNames`](/docs/api/options#resolveconditionnames) and [`resolve.mainFields`](/docs/api/options#resolvemainfields). Both apply to every package webpack resolves, so narrow them with [`resolve.byDependency`](/docs/api/options#resolvebydependency) or a per-package [`Rule.resolve`](/docs/api/options#modulerules) rather than changing them globally.
+
+> [!WARNING]
+> Whichever you pick, the syntax webpack emits for its own runtime is a separate setting: keep a [browserslist](https://github.com/browserslist/browserslist) config, or set [`target`](/docs/api/options#target) to something like `['web', 'es5']`, so the runtime does not fail on the same browsers.
 
 ## Common migration errors
 
