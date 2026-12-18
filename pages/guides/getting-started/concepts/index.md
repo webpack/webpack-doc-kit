@@ -42,11 +42,11 @@ export default {
 ```
 
 > [!TIP]
-> When you run webpack without a configuration file, the entry defaults to `'./src/index.js'`. If that file does not exist — even when your `src/` directory does — webpack throws:
+> When you run webpack without a configuration file, the entry defaults to `'./src'`, which webpack resolves to `./src/index.js` through `resolve.mainFiles` and `resolve.extensions`. If that file is missing — even when your `src/` directory exists — webpack throws:
 >
-> **`ERROR in Entry module not found: Error: Can't resolve './src'`**
+> **`Module not found: Error: Can't resolve './src' in '/path/to/project'`**
 >
-> The error mentions `'./src'` rather than `'./src/index.js'` because webpack resolves the directory first and then fails to find the default `index.js` inside it. To use a different entry filename, add a `webpack.config.js` as shown in the example above.
+> The error names `'./src'` because that is the actual entry request; `index.js` is only the default file looked up inside it. To use a different entry filename, add a `webpack.config.js` as shown in the example above.
 
 > [!TIP]
 > Learn more in the [entry points](/guides/getting-started/concepts/entry-points) section.
@@ -59,6 +59,7 @@ You can configure this part of the process with an `output` field in your config
 
 ```js displayName="webpack.config.js"
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -79,7 +80,7 @@ In the example above, the `output.filename` and `output.path` properties tell we
 
 ## Loaders
 
-Out of the box, webpack only understands JavaScript and JSON files. **Loaders** let webpack process other types of files and convert them into valid [modules](/guides/getting-started/concepts/modules) that your application can consume and that can be added to the dependency graph.
+Out of the box, webpack understands JavaScript, JSON and WebAssembly files, as well as CSS and HTML through its built-in support ([Native CSS](/guides/modern-web/native-css), [Native HTML](/guides/modern-web/native-html)), which is enabled by default. **Loaders** allow webpack to process other types of files and convert them into valid [modules](/guides/getting-started/concepts/modules) that can be consumed by your application and added to the dependency graph.
 
 > [!WARNING]
 > One of webpack's distinctive features is the ability to `import` any type of module, for example `.css` files, which other bundlers or task runners may not support. We feel this extension of the language is warranted, because it lets developers build a more accurate dependency graph.
@@ -124,18 +125,21 @@ While loaders transform certain types of modules, plugins can perform a much wid
 To use a plugin, you `import` it and add it to the `plugins` array. Most plugins are customizable through options. Since you can use a plugin multiple times in a configuration for different purposes, you create an instance of it by calling it with the `new` operator.
 
 ```js displayName="webpack.config.js"
-import HtmlWebpackPlugin from 'html-webpack-plugin';
 import webpack from 'webpack'; // to access built-in plugins
 
 export default {
+  entry: './src/index.html',
+  experiments: {
+    html: true,
+  },
   module: {
     rules: [{ test: /\.js$/, use: 'babel-loader' }],
   },
-  plugins: [new HtmlWebpackPlugin({ template: './src/index.html' })],
+  plugins: [new webpack.ProgressPlugin()],
 };
 ```
 
-In the example above, the `html-webpack-plugin` generates an HTML file for your application and automatically injects all of your generated bundles into it.
+In the example above, the `ProgressPlugin` customizes how build progress is reported. Your `src/index.html` is the entry: webpack bundles the scripts and styles it references and rewrites those URLs to the built filenames, so no plugin is needed to produce the page — see [Native HTML](/guides/modern-web/native-html).
 
 > [!TIP]
 > webpack provides many plugins out of the box. Check out the [list of plugins](/docs/plugins).

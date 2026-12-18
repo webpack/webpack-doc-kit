@@ -102,6 +102,11 @@
       "permanent": false
     },
     {
+      "source": "/guides/minification",
+      "destination": "/guides/optimization/minification",
+      "permanent": false
+    },
+    {
       "source": "/guides/caching",
       "destination": "/guides/optimization/caching",
       "permanent": false
@@ -129,6 +134,16 @@
     {
       "source": "/guides/native-css",
       "destination": "/guides/modern-web/native-css",
+      "permanent": false
+    },
+    {
+      "source": "/guides/css-browser-targets",
+      "destination": "/guides/modern-web/css-browser-targets",
+      "permanent": false
+    },
+    {
+      "source": "/guides/native-html",
+      "destination": "/guides/modern-web/native-html",
       "permanent": false
     },
     {
@@ -449,6 +464,41 @@
     {
       "source": "/blog/2026-07-24-webpack-5-109",
       "destination": "/blog/posts/2026-07-24-webpack-5-109",
+      "permanent": false
+    },
+    {
+      "source": "/blog/2026-08-29-webpack-5-110",
+      "destination": "/blog/posts/2026-08-29-webpack-5-110",
+      "permanent": false
+    },
+    {
+      "source": "/blog/2026-09-14-webpack-5-111",
+      "destination": "/blog/posts/2026-09-14-webpack-5-111",
+      "permanent": false
+    },
+    {
+      "source": "/blog/2026-10-13-webpack-5-112",
+      "destination": "/blog/posts/2026-10-13-webpack-5-112",
+      "permanent": false
+    },
+    {
+      "source": "/blog/2026-11-16-css-and-html-are-built-in",
+      "destination": "/blog/posts/2026-11-16-css-and-html-are-built-in",
+      "permanent": false
+    },
+    {
+      "source": "/blog/2026-11-19-webpack-5-113",
+      "destination": "/blog/posts/2026-11-19-webpack-5-113",
+      "permanent": false
+    },
+    {
+      "source": "/blog/2026-11-26-gsoc-2026",
+      "destination": "/blog/posts/2026-11-26-gsoc-2026",
+      "permanent": false
+    },
+    {
+      "source": "/blog/2026-12-17-webpack-5-114",
+      "destination": "/blog/posts/2026-12-17-webpack-5-114",
       "permanent": false
     },
     {

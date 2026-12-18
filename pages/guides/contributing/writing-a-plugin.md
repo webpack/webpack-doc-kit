@@ -149,7 +149,7 @@ class HelloCompilationPlugin {
 export default HelloCompilationPlugin;
 ```
 
-For the public classes and types exposed by webpack, see the [webpack API reference](/docs/api/).
+For the hooks available on `compiler`, `compilation`, and other important objects, see the [`Compiler`](/docs/api/classes/Compiler), [`Compilation`](/docs/api/classes/Compilation), and [`Module`](/docs/api/classes/Module) references. For the other public classes and types exposed by webpack, see the [webpack API reference](/docs/api/).
 
 ## Async event hooks
 
@@ -419,7 +419,7 @@ Various types of hooks supported are :
   - Tapped into using `tap` method.
   - Called using `call(...params)` method.
 
-  In these types of hooks, each of the plugin callbacks will be invoked one after the other with the specific `args`. If any value is returned except undefined by any plugin, then that value is returned by hook and no further plugin callback is invoked. Many useful events like `optimizeChunks`, `optimizeChunkModules` are SyncBailHooks.
+  In these types of hooks, each of the plugin callbacks will be invoked one after the other with the specific `args`. If any value is returned except undefined by any plugin, then that value is returned by hook and no further plugin callback is invoked. Many useful events like `optimizeChunks`, `optimizeModules` are SyncBailHooks.
 
 - **Waterfall Hooks**
   - Defined using `SyncWaterfallHook[params]`
@@ -427,7 +427,7 @@ Various types of hooks supported are :
   - Called using `call(...params)` method
 
   Here each of the plugins is called one after the other with the arguments from the return value of the previous plugin. The plugin must take the order of its execution into account.
-  It must accept arguments from the previous plugin that was executed. The value for the first plugin is `init`. Hence at least 1 param must be supplied for waterfall hooks. This pattern is used in the Tapable instances which are related to the webpack templates like `ModuleTemplate`, `ChunkTemplate` etc.
+  It must accept arguments from the previous plugin that was executed. The value for the first plugin is `init`. Hence at least 1 param must be supplied for waterfall hooks. This pattern is used in the rendering hooks exposed by `webpack.javascript.JavascriptModulesPlugin.getCompilationHooks(compilation)` like `renderChunk`, `renderMain`, `render` etc.
 
 ### Asynchronous Hooks
 
@@ -445,7 +445,7 @@ Various types of hooks supported are :
   - Called using `callAsync(...params)` method
 
   The plugin handler functions are called with the current value and a callback function with the signature `(err: Error, nextValue: any) -> void.` When called `nextValue` is the current value for the next handler. The current value for the first handler is `init`. After all handlers are applied, callback is called with the last value. If any handler passes a value for `err`, the callback is called with this error and no more handlers are called.
-  This plugin pattern is expected for events like `before-resolve` and `after-resolve`.
+  This plugin pattern is expected for events like `ContextModuleFactory.hooks.beforeResolve` and `afterResolve`; the `NormalModuleFactory` equivalents are AsyncSeriesBailHooks.
 
 - **Async Series Bail**
   - Defined using `AsyncSeriesBailHook[params]`
@@ -489,7 +489,7 @@ class AssetLoggerPlugin {
 export default AssetLoggerPlugin;
 ```
 
-This plugin taps into the `emit` hook of the Webpack compiler and prints the names of all generated assets to the console. It demonstrates how plugins can interact with the compilation process using Webpack hooks.
+This plugin taps into the `thisCompilation` hook of the Webpack compiler and the compilation's `processAssets` hook, and prints the names of all generated assets to the console. It demonstrates how plugins can interact with the compilation process using Webpack hooks.
 
 For example, when running a Webpack build, the output may look like:
 
@@ -499,3 +499,154 @@ main.js
 vendor.js
 styles.css
 ```
+
+## Making your own classes cacheable
+
+A plugin that adds its own `Module` or `Dependency` class has to say how instances of it are written to and read from the [persistent cache](/docs/api/options#cache), or the cache will refuse to store anything that references them. `webpack.util.serialization` is the API for that:
+
+```js
+import webpack from 'webpack';
+
+class MyDependency extends webpack.dependencies.ModuleDependency {
+  constructor(request, myOption) {
+    super(request);
+    this.myOption = myOption;
+  }
+
+  get type() {
+    return 'my dependency';
+  }
+
+  serialize(context) {
+    const { write } = context;
+    // only this class's own fields — the base class writes its own
+    write(this.myOption);
+    super.serialize(context);
+  }
+
+  deserialize(context) {
+    const { read } = context;
+    this.myOption = read();
+    super.deserialize(context);
+  }
+}
+
+webpack.util.serialization.register(
+  MyDependency,
+  // the request webpack will `require` to get this class back when reading the
+  // cache, so it has to resolve to the file that registers it
+  'my-plugin/MyDependency',
+  null,
+  {
+    serialize(obj, context) {
+      obj.serialize(context);
+    },
+    deserialize(context) {
+      const obj = new MyDependency();
+      obj.deserialize(context);
+      return obj;
+    },
+  }
+);
+```
+
+The module also exposes `registerNotSerializable(Constructor)` for classes that must never be written, and `registerLoader(regExp, loader)` for resolving a request to the module that registers it.
+
+> [!WARNING]
+> A class that is reachable from the module graph and is not registered makes the whole entry uncacheable, and webpack reports it as `No serializer registered for <Class>` with [`infrastructureLogging.debug`](/docs/api/options#infrastructurelogging) enabled.
+
+## Typing your plugin
+
+webpack ships its own type declarations, so a plugin written in TypeScript needs no `@types/webpack` package — install `webpack` itself as a dev dependency (and a peer dependency, since the plugin runs inside the user's compiler) and import the types from it.
+
+```ts displayName="MyPlugin.ts"
+import type { Compiler, Compilation, WebpackPluginInstance } from 'webpack';
+
+interface MyPluginOptions {
+  banner?: string;
+}
+
+export default class MyPlugin implements WebpackPluginInstance {
+  constructor(private readonly options: MyPluginOptions = {}) {}
+
+  apply(compiler: Compiler): void {
+    compiler.hooks.thisCompilation.tap(
+      'MyPlugin',
+      (compilation: Compilation) => {
+        // ...
+      }
+    );
+  }
+}
+```
+
+`WebpackPluginInstance` is the interface webpack checks the `plugins` array against — it requires only an `apply(compiler)` method, so implementing it keeps the class assignable wherever a plugin is accepted.
+
+> [!WARNING]
+> `import type` erases at compile time, so it cannot be used for anything you need at runtime — the `Compilation.PROCESS_ASSETS_STAGE_*` constants among them. Take those from `compiler.webpack` instead of adding a value import of `webpack`: the compiler hands you the exact webpack instance running the build, which keeps the plugin working when the project resolves a different copy of webpack than the one next to your plugin.
+
+```ts
+export default class MyPlugin implements WebpackPluginInstance {
+  apply(compiler: Compiler): void {
+    const { Compilation, sources } = compiler.webpack;
+
+    compiler.hooks.thisCompilation.tap('MyPlugin', compilation => {
+      compilation.hooks.processAssets.tap(
+        {
+          name: 'MyPlugin',
+          stage: Compilation.PROCESS_ASSETS_STAGE_ADDITIONS,
+        },
+        () => {
+          compilation.emitAsset(
+            'my-plugin.txt',
+            new sources.RawSource('generated by MyPlugin')
+          );
+        }
+      );
+    });
+  }
+}
+```
+
+A plugin is loaded by Node.js as part of the configuration, so compile it to whichever module format the projects using it can `require` or `import` — and set `'types'` (or `'exports'` with a `types` condition) in its `package.json` so consumers get the options type when they write `new MyPlugin({ … })`.
+
+> [!TIP]
+> The same types are available from JSDoc, which is how webpack's own plugins are typed — `/** @type {import('webpack').Compiler} */` on a parameter gives a plain JavaScript plugin the same checking under `checkJs` without a build step.
+
+## Testing your plugin
+
+Testing plugins is similar to testing any other build tool. The recommended approach is to run a webpack compilation with your plugin enabled and verify that the compilation produces the expected result.
+
+A typical plugin test should:
+
+- Create a webpack configuration that includes your plugin.
+- Run a compilation using the Node.js API.
+- Assert the expected compilation output, generated assets, warnings, or errors depending on the plugin's behavior.
+
+For example, using Jest:
+
+```js
+import webpack from 'webpack';
+import MyPlugin from '../src/MyPlugin.js';
+
+test('runs the plugin successfully', done => {
+  const compiler = webpack({
+    mode: 'development',
+    entry: './fixtures/index.js',
+    plugins: [new MyPlugin()],
+  });
+
+  compiler.run((err, stats) => {
+    expect(err).toBeNull();
+    expect(stats.hasErrors()).toBe(false);
+
+    // Add assertions that verify your plugin's behavior.
+
+    done();
+  });
+});
+```
+
+The exact assertions depend on what your plugin does. For example, you might verify emitted assets, transformed source code, warnings, errors, or changes made to the compilation.
+
+For real-world examples of plugin tests, browse the webpack repository and webpack ecosystem plugins to see how they compile fixtures and assert the resulting output.

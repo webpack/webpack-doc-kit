@@ -139,51 +139,29 @@ This pairs nicely with [Tree Shaking](/guides/optimization/tree-shaking), as the
 Some legacy modules rely on `this` being the `window` object. Let's update our `index.js` so that's the case:
 
 ```diff
++// Assume we are in the context of `window`
++this.alert("Hmmm, this probably isn't a great idea...");
++
  function component() {
    const element = document.createElement('div');
 
    element.innerHTML = join(['Hello', 'webpack'], ' ');
 
-+  // Assume we are in the context of `window`
-+  this.alert("Hmmm, this probably isn't a great idea...");
-+
    return element;
  }
 
  document.body.appendChild(component());
 ```
 
-This becomes a problem when the module runs in a CommonJS context, where `this` equals `module.exports`. In that case, you can override `this` using the [`imports-loader`](/docs/loaders/imports-loader):
+This becomes a problem when the module is executed in a CommonJS context, where the module's own `this` is `module.exports` rather than the global object. Wrapping the module in a function called with the global object fixes that, and it needs no loader: `NormalModule`'s `processResult` hook hands a plugin what the loaders produced and takes back a replacement, so putting code around a file before webpack parses it is a plugin short enough to keep in the configuration.
 
-```diff displayName="webpack.config.js"
- import path from "node:path";
- import webpack from "webpack";
- import { fileURLToPath } from 'url';
+webpack's [add-imports example](https://github.com/webpack/webpack/tree/main/examples/add-imports) is that plugin. It covers the wrapper above, a side-effect import the file never names, and a real binding.
 
- const __filename = fileURLToPath(import.meta.url);
- const __dirname = path.dirname(__filename);
+> [!WARNING]
+> The wrapper is for scripts only. `import` and `export` may appear only at the top level, so wrapping an ES module in a function is a syntax error — and an ES module's own `this` is `undefined` anyway, never `module.exports`.
 
- export default {
-   entry: './src/index.js',
-   output: {
-     filename: 'main.js',
-     path: path.resolve(__dirname, 'dist'),
-   },
-+  module: {
-+    rules: [
-+      {
-+        test: import.meta.resolve('./src/index.js'),
-+        use: 'imports-loader?wrapper=window',
-+      },
-+    ],
-+  },
-   plugins: [
-     new webpack.ProvidePlugin({
-       join: ['lodash', 'join'],
-     }),
-   ],
- };
-```
+> [!TIP]
+> A name the module only _reads_ is [`ProvidePlugin`](/docs/api/classes/ProvidePlugin)'s job, since it binds the name where the module reads it without touching the source.
 
 ## Global exports
 
@@ -213,44 +191,12 @@ const helpers = {
 };
 ```
 
-You'd likely never write code like this in your own source, but you may come across a dated library that contains something similar. In that case, we can use [`exports-loader`](/docs/loaders/exports-loader) to export that global variable as a normal module export. For instance, to export `file` as `file` and `helpers.parse` as `parse`:
+Now, while you'd likely never do this in your own source code, you may encounter a dated library you'd like to use that contains similar code to what's shown above. A file that exports nothing needs the exports appending to it, which is the same hook from the other end of the file: webpack's [add-exports example](https://github.com/webpack/webpack/tree/main/examples/add-exports) is the plugin for it.
 
-```diff displayName="webpack.config.js"
- import path from "node:path";
- import webpack from "webpack";
- import { fileURLToPath } from 'url';
+For `globals.js` above, appending `module.exports = { file, parse: helpers.parse };` exports `file` as `file` and `helpers.parse` as `parse`. From within our entry script (i.e. `src/index.js`), we could then use `const { file, parse } = require('./globals.js');` and all should work smoothly.
 
- const __filename = fileURLToPath(import.meta.url);
- const __dirname = path.dirname(__filename);
-
- export default {
-   entry: './src/index.js',
-   output: {
-     filename: 'main.js',
-     path: path.resolve(__dirname, 'dist'),
-   },
-   module: {
-     rules: [
-       {
-         test: import.meta.resolve('./src/index.js'),
-         use: 'imports-loader?wrapper=window',
-       },
-+      {
-+        test: import.meta.resolve('./src/globals.js'),
-+        use:
-+          'exports-loader?type=commonjs&exports=file,multiple|helpers.parse|parse',
-+      },
-     ],
-   },
-   plugins: [
-     new webpack.ProvidePlugin({
-       join: ['lodash', 'join'],
-     }),
-   ],
- };
-```
-
-Now, from within our entry script (`src/index.js`), we can use `const { file, parse } = require('./globals.js');` and everything should work smoothly.
+> [!TIP]
+> Which format to append is the file's own, and the two are not equivalent. `module.exports = …` keeps a script the script it is, which is what `globals.js` above wants. `export { … }` is what makes a file an ES module, exactly as it would be in the source, so those exports can be analyzed and tree-shaken — prefer it wherever the file tolerates it. The example shows both side by side.
 
 ## Loading polyfills
 
@@ -348,19 +294,6 @@ import 'whatwg-fetch';
 +    filename: '[name].bundle.js',
      path: path.resolve(__dirname, 'dist'),
    },
-   module: {
-     rules: [
-       {
-         test: fileURLToPath(import.meta.resolve('./src/index.js')),
-         use: 'imports-loader?wrapper=window',
-       },
-       {
-         test: fileURLToPath(import.meta.resolve('./src/globals.js')),
-         use:
-           'exports-loader?type=commonjs&exports[]=file&exports[]=multiple|helpers.parse|parse',
-       },
-     ],
-   },
    plugins: [
      new webpack.ProvidePlugin({
        join: ['lodash', 'join'],
@@ -441,9 +374,199 @@ import 'core-js/modules/web.dom.iterable';
 
 See [the babel-preset-env documentation](https://babeljs.io/docs/en/babel-preset-env) for more information.
 
+### Serving a smaller polyfill to modern browsers
+
+The same set of polyfills can be compiled twice and the right one picked at runtime, so that browsers which need little only download little. The entry decides which build to fetch, and both are loaded before the application:
+
+```js displayName="src/index.js"
+(async () => {
+  if (isLegacyBrowser()) {
+    await import('./polyfills?legacy');
+  } else {
+    await import(/* webpackMode: "eager" */ './polyfills');
+  }
+  await import(/* webpackMode: "eager" */ './app');
+})();
+```
+
+```js displayName="src/polyfills.js"
+import 'core-js';
+import 'regenerator-runtime/runtime';
+```
+
+The two builds differ only in what Babel is told to target, which [`Rule.resourceQuery`](/docs/api/options#modulerules) selects through the `?legacy` query:
+
+```js displayName="webpack.config.js"
+export default {
+  module: {
+    rules: [
+      {
+        test: /\.js$/,
+        include: [path.resolve(__dirname, 'src')],
+        oneOf: [
+          {
+            resourceQuery: /legacy/,
+            loader: 'babel-loader',
+            options: {
+              presets: [
+                [
+                  '@babel/preset-env',
+                  { useBuiltIns: 'entry', targets: 'ie 11' },
+                ],
+              ],
+            },
+          },
+          {
+            loader: 'babel-loader',
+            options: {
+              presets: [
+                [
+                  '@babel/preset-env',
+                  { useBuiltIns: 'entry', targets: 'last 2 versions' },
+                ],
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  },
+};
+```
+
+> [!WARNING]
+> This is the trade-off the section above warns about: the polyfills now load asynchronously, so nothing outside the entry may run before they do — which is why the application itself is imported rather than being part of the entry. `isLegacyBrowser()` also has to be written in syntax the oldest target parses, since it runs before any polyfill.
+
+### Two bundles from one source with layers
+
+The `?legacy` query above tags imports one at a time. A [layer](/docs/api/options#entry) tags a whole entry instead: webpack walks the entry's graph once per layer, so every file it reaches exists twice as two separate modules, and [`Rule.issuerLayer`](/docs/api/options#modulerules) chooses the loaders for each copy. The polyfills go into the legacy entry only, and no browser detection runs in the page.
+
+```js displayName="webpack.config.js"
+import path from 'node:path';
+
+const src = path.resolve(process.cwd(), 'src');
+
+const babel = (targets, corejs) => ({
+  loader: 'babel-loader',
+  options: {
+    presets: [
+      [
+        '@babel/preset-env',
+        {
+          targets,
+          useBuiltIns: corejs ? 'usage' : false,
+          corejs,
+        },
+      ],
+    ],
+  },
+});
+
+export default {
+  entry: {
+    modern: { import: './src/index.js', layer: 'modern' },
+    legacy: { import: './src/index.js', layer: 'legacy' },
+  },
+  output: {
+    filename: '[name].js',
+    path: path.resolve(process.cwd(), 'dist'),
+    environment: {
+      arrowFunction: false,
+      const: false,
+      destructuring: false,
+      dynamicImport: false,
+      forOf: false,
+      module: false,
+      optionalChaining: false,
+      templateLiteral: false,
+    },
+  },
+  module: {
+    rules: [
+      {
+        test: /\.js$/,
+        include: src,
+        issuerLayer: 'modern',
+        use: babel('last 2 chrome versions, last 2 firefox versions', false),
+      },
+      {
+        test: /\.js$/,
+        include: src,
+        issuerLayer: 'legacy',
+        use: babel('ie 11', 3),
+      },
+    ],
+  },
+};
+```
+
+An entry's `layer` is what `issuerLayer` matches for the entry module itself, and every module the entry imports inherits it, so one rule per layer covers the whole graph. One compilation emits both bundles, and the page lets the browser pick — a browser that understands `type="module"` ignores `nomodule`, and one that does not ignores the module script:
+
+```html
+<script type="module" src="/modern.js"></script>
+<script nomodule defer src="/legacy.js"></script>
+```
+
+> [!TIP]
+> Before webpack 5.102.0, layers had to be switched on with `experiments.layers: true`.
+
+> [!WARNING]
+> [`output.environment`](/docs/api/options#outputenvironment) belongs to the compilation, not to an entry, so both bundles share one runtime — set it to the oldest browser you support, as above. It constrains the code **webpack generates**, and never transpiles your own source; that is what the per-layer `babel-loader` is for.
+
+### Two configurations, when the modern build has to be ESM
+
+Layers cannot vary the output format, because [`output.module`](/docs/api/options#outputmodule) is compilation-wide for the same reason `output.environment` is. When the modern build should be real ECMAScript modules — `export` statements, `import()` for chunk loading — pass an array of configurations and let each one be its own compilation:
+
+```js
+import path from 'node:path';
+
+const common = {
+  mode: 'production',
+  entry: { app: './src/index.js' },
+};
+
+export default [
+  {
+    ...common,
+    name: 'modern',
+    output: {
+      path: path.resolve(process.cwd(), 'dist/modern'),
+      filename: '[name].mjs',
+      chunkFilename: '[name].chunk.mjs',
+      module: true,
+      chunkFormat: 'module',
+      chunkLoading: 'import',
+      library: { type: 'module' },
+    },
+  },
+  {
+    ...common,
+    name: 'legacy',
+    output: {
+      path: path.resolve(process.cwd(), 'dist/legacy'),
+      filename: '[name].js',
+      chunkFilename: '[name].chunk.js',
+      library: { type: 'var', name: 'App' },
+      environment: {
+        arrowFunction: false,
+        const: false,
+        destructuring: false,
+        dynamicImport: false,
+        forOf: false,
+        module: false,
+        optionalChaining: false,
+        templateLiteral: false,
+      },
+    },
+  },
+];
+```
+
+The modern compilation emits `export` and loads its chunks with `import()`; the legacy one emits a `var` library and loads its chunks with an injected `<script>`, because `environment.dynamicImport` is `false`. Add the per-target `babel-loader` rules to each configuration's `module.rules` as usual — with two compilations there is nothing for `issuerLayer` to distinguish, so the layers are not needed here.
+
 ## Node built-ins
 
-Node built-ins, such as `process`, can be polyfilled directly from your configuration file without any special loaders or plugins. See the [node configuration page](/docs/api/options#node) for more information and examples.
+Node built-ins like `global`, `__dirname` and `__filename` can be handled directly from your configuration file with the [`node`](/docs/api/options#node) option, without the use of any special loaders or plugins. `process` and Node core modules such as `buffer` are not polyfilled by webpack 5; provide them with [`ProvidePlugin`](/docs/api/classes/ProvidePlugin) or [`resolve.fallback`](/docs/api/options#resolvefallback). See the [node configuration page](/docs/api/options#node) for more information and examples.
 
 ## Other utilities
 
@@ -454,7 +577,7 @@ When a module has no AMD or CommonJS version and you want to include its `dist`,
 > [!WARNING]
 > Any feature requiring the AST, such as `ProvidePlugin`, will not work.
 
-Finally, some modules support multiple [module styles](/guides/getting-started/concepts/modules) (for example, a combination of AMD, CommonJS, and legacy). In most of these cases, they first check for `define` and then use some quirky code to export properties. In these cases, it can help to force the CommonJS path by setting `additionalCode=var%20define%20=%20false;` via the [`imports-loader`](/docs/loaders/imports-loader).
+Finally, some modules support multiple [module styles](/guides/getting-started/concepts/modules) (for example, a combination of AMD, CommonJS, and legacy). In most of these cases, they first check for `define` and then use some quirky code to export properties. In these cases, it can help to force the CommonJS path by prepending `var define = false;` to that file, with the same [add-imports example](https://github.com/webpack/webpack/tree/main/examples/add-imports) plugin used under [Granular shimming](#granular-shimming).
 
 ## Further reading
 

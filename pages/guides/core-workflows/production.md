@@ -40,7 +40,6 @@ npm install --save-dev webpack-merge
 ```diff displayName="webpack.common.js"
 + import path from 'node:path';
 + import { fileURLToPath } from 'node:url';
-+ import HtmlWebpackPlugin from 'html-webpack-plugin';
 +
 + const __filename = fileURLToPath(import.meta.url);
 + const __dirname = path.dirname(__filename);
@@ -49,15 +48,21 @@ npm install --save-dev webpack-merge
 +   entry: {
 +     app: './src/index.js',
 +   },
-+   plugins: [
-+     new HtmlWebpackPlugin({
-+       title: 'Production',
-+     }),
-+   ],
++   experiments: {
++     html: true,
++   },
 +   output: {
 +     filename: '[name].bundle.js',
++     htmlFilename: 'index.html',
 +     path: path.resolve(__dirname, 'dist'),
 +     clean: true,
++     html: {
++       meta: {
++         charset: 'UTF-8',
++         viewport: 'width=device-width, initial-scale=1',
++       },
++       title: 'Production',
++     },
 +   },
 + };
 ```
@@ -108,11 +113,8 @@ Now let's update our npm scripts to use the new configuration files. The `start`
     "author": "",
     "license": "ISC",
     "devDependencies": {
-      "css-loader": "^7.1.3",
       "csv-loader": "^3.0.5",
       "express": "^5.2.1",
-      "html-webpack-plugin": "^5.6.6",
-      "style-loader": "^4.0.0",
       "webpack": "^5.105.0",
       "webpack-cli": "^7.0.0",
       "webpack-dev-middleware": "^8.0.3",
@@ -168,6 +170,8 @@ If you use a library like [`react`](https://reactjs.org/), you should see a sign
 
 webpack minifies your code by default in [production mode](/docs/api/options#mode).
 
+Since webpack 5.110.0 that covers CSS and HTML as well as JavaScript, and JSON and SVG can be switched on too — see the [Minification](/guides/optimization/minification) guide for what each minimizer does, with before-and-after examples.
+
 While the [`MinimizerPlugin`](/docs/plugins/minimizer-webpack-plugin) is a great starting point and is used by default, other options exist:
 
 - [`ClosureWebpackPlugin`](https://github.com/webpack-contrib/closure-webpack-plugin)
@@ -193,7 +197,7 @@ We encourage you to enable source maps in production, as they're useful for debu
 
 ## Minimize CSS
 
-It's crucial to minimize your CSS for production. See the [Minimizing for Production](/docs/plugins/mini-css-extract-plugin/#minimizing-for-production) section.
+It is crucial to minimize your CSS for production, and webpack does it for you: [`optimization.minimize`](/docs/api/options#optimizationminimize) is on in `production` mode and covers CSS assets along with JavaScript, with no extra plugin to install. See [Minification](/guides/optimization/minification#css) for what it does and how to tune each transform, and [CSS Browser Targets](/guides/modern-web/css-browser-targets) for the vendor prefixes and syntax lowering it applies for your browserslist targets.
 
 ## CLI alternatives
 

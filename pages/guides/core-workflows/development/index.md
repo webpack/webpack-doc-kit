@@ -13,30 +13,39 @@ If you've worked through the previous guides, you should now have a solid grasp 
 > [!WARNING]
 > The tools described in this guide are intended **only for development**. Do **not** use them in production.
 
-Start by setting [`mode` to `'development'`](/docs/api/options#mode) and `title` to `'Development'`.
+Let's start by setting [`mode` to `'development'`](/docs/api/options#mode), and let's retitle the page while we are at it.
+
+```diff displayName="src/index.html"
+ <!DOCTYPE html>
+ <html>
+   <head>
+     <meta charset="utf-8" />
+-    <title>Output Management</title>
++    <title>Development</title>
+     <script src="./print.js"></script>
+   </head>
+   <body>
+     <script src="./index.js"></script>
+   </body>
+ </html>
+```
 
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
 +  mode: 'development',
-   entry: {
-     index: './src/index.js',
-     print: './src/print.js',
+   entry: './src/index.html',
+   experiments: {
+     html: true,
    },
-   plugins: [
-     new HtmlWebpackPlugin({
--      title: 'Output Management',
-+      title: 'Development',
-     }),
-   ],
    output: {
      filename: '[name].bundle.js',
+     htmlFilename: '[name].html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
    },
@@ -47,7 +56,7 @@ Start by setting [`mode` to `'development'`](/docs/api/options#mode) and `title`
 
 When webpack bundles your source code, tracing errors and warnings back to their original location can be difficult. For example, if you bundle three source files (`a.js`, `b.js`, and `c.js`) into a single `bundle.js` and one of them throws an error, the stack trace points to `bundle.js`. That's rarely helpful, since you usually want to know exactly which source file the error came from.
 
-To make errors and warnings easier to track down, JavaScript supports [source maps](http://blog.teamtreehouse.com/introduction-source-maps), which map your compiled code back to the original source. If an error originates in `b.js`, the source map will tell you precisely that.
+To make errors and warnings easier to track down, JavaScript supports [source maps](https://blog.teamtreehouse.com/introduction-source-maps), which map your compiled code back to the original source. If an error originates in `b.js`, the source map will tell you precisely that.
 
 webpack offers many [different options](/docs/api/options#devtool) for source maps. It's worth reviewing them so you can pick the one that fits your needs.
 
@@ -56,25 +65,20 @@ For this guide, we'll use the `inline-source-map` option. It's well suited for d
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
    mode: 'development',
-   entry: {
-     index: './src/index.js',
-     print: './src/print.js',
+   entry: './src/index.html',
+   experiments: {
+     html: true,
    },
 +  devtool: 'inline-source-map',
-   plugins: [
-     new HtmlWebpackPlugin({
-       title: 'Development',
-     }),
-   ],
    output: {
      filename: '[name].bundle.js',
+     htmlFilename: '[name].html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
    },
@@ -95,15 +99,17 @@ Run `npm run build`, and it should compile to something like this:
 ```bash
 ...
 [webpack-cli] Compilation finished
-asset index.bundle.js 1.38 MiB [emitted] (name: index)
-asset print.bundle.js 6.25 KiB [emitted] (name: print)
-asset index.html 272 bytes [emitted]
-runtime modules 1.9 KiB 9 modules
-cacheable modules 530 KiB
-  ./src/index.js 406 bytes [built] [code generated]
-  ./src/print.js 83 bytes [built] [code generated]
-  ./node_modules/lodash/lodash.js 530 KiB [built] [code generated]
-webpack 5.x.x compiled successfully in 706 ms
+asset main1.bundle.js 1.38 MiB [emitted]
+asset main.bundle.js 16.2 KiB [emitted]
+asset index.html 216 bytes [emitted] (auxiliary name: main)
+runtime modules 3.35 KiB 7 modules
+cacheable modules 534 KiB (javascript) 207 bytes (html)
+  modules by path ./src/*.js 487 bytes
+    ./src/index.js 403 bytes [built] [code generated]
+    ./src/print.js 84 bytes [built] [code generated]
+  ./src/index.html 207 bytes [built] [code generated]
+  ./node_modules/lodash/lodash.js 533 KiB [built] [code generated]
+webpack 5.x.x compiled successfully in 322 ms
 ```
 
 Now open the resulting `index.html` in your browser, click the button, and check the console where the error appears. It should read something like:
@@ -151,7 +157,6 @@ Let's add an npm script that starts webpack's Watch Mode:
    "author": "",
    "license": "ISC",
    "devDependencies": {
-     "html-webpack-plugin": "^5.6.6",
      "webpack": "^5.105.0",
      "webpack-cli": "^7.0.0"
    },
@@ -189,28 +194,23 @@ Update your configuration file to tell the dev server where to find files:
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
    mode: 'development',
-   entry: {
-     index: './src/index.js',
-     print: './src/print.js',
+   entry: './src/index.html',
+   experiments: {
+     html: true,
    },
    devtool: 'inline-source-map',
 +  devServer: {
 +    static: './dist',
 +  },
-   plugins: [
-     new HtmlWebpackPlugin({
-       title: 'Development',
-     }),
-   ],
    output: {
      filename: '[name].bundle.js',
+     htmlFilename: '[name].html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
    },
@@ -249,7 +249,6 @@ Let's also add a script to make running the dev server easier:
    "author": "",
    "license": "ISC",
    "devDependencies": {
-     "html-webpack-plugin": "^5.6.6",
      "webpack": "^5.105.0",
      "webpack-cli": "^7.0.0",
      "webpack-dev-server": "^5.2.3"
@@ -282,28 +281,23 @@ Next, adjust the webpack configuration so the middleware works correctly:
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
    mode: 'development',
-   entry: {
-     index: './src/index.js',
-     print: './src/print.js',
+   entry: './src/index.html',
+   experiments: {
+     html: true,
    },
    devtool: 'inline-source-map',
    devServer: {
      static: './dist',
    },
-   plugins: [
-     new HtmlWebpackPlugin({
-       title: 'Development',
-     }),
-   ],
    output: {
      filename: '[name].bundle.js',
+     htmlFilename: '[name].html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
 +    publicPath: '/',
@@ -321,6 +315,7 @@ The `publicPath` will also be used in our server script to ensure files are serv
 +  ├── server.js
    ├── /dist
    ├── /src
+   │   ├── index.html
    │   ├── index.js
    │   └── print.js
    └── /node_modules
@@ -369,7 +364,6 @@ Now add an npm script to make running the server a little easier:
    "license": "ISC",
    "devDependencies": {
      "express": "^5.2.1",
-     "html-webpack-plugin": "^5.6.6",
      "webpack": "^5.105.0",
      "webpack-cli": "^7.0.0",
      "webpack-dev-middleware": "^8.0.3",
@@ -386,15 +380,16 @@ Now run `npm run server` in your terminal. The output should look similar to thi
 ```bash
 Example app listening on port 3000!
 ...
-<i> [webpack-dev-middleware] asset index.bundle.js 1.38 MiB [emitted] (name: index)
-<i> asset print.bundle.js 6.25 KiB [emitted] (name: print)
-<i> asset index.html 274 bytes [emitted]
-<i> runtime modules 1.9 KiB 9 modules
-<i> cacheable modules 530 KiB
-<i>   ./src/index.js 406 bytes [built] [code generated]
-<i>   ./src/print.js 83 bytes [built] [code generated]
-<i>   ./node_modules/lodash/lodash.js 530 KiB [built] [code generated]
-<i> webpack 5.x.x compiled successfully in 709 ms
+<i> [webpack-dev-middleware] asset main1.bundle.js 1.38 MiB [emitted]
+<i> asset main.bundle.js 16.2 KiB [emitted]
+<i> asset index.html 216 bytes [emitted] (auxiliary name: main)
+<i> runtime modules 3.35 KiB 7 modules
+<i> cacheable modules 534 KiB (javascript) 207 bytes (html)
+<i>   ./src/index.js 403 bytes [built] [code generated]
+<i>   ./src/print.js 84 bytes [built] [code generated]
+<i>   ./src/index.html 207 bytes [built] [code generated]
+<i>   ./node_modules/lodash/lodash.js 533 KiB [built] [code generated]
+<i> webpack 5.x.x compiled successfully in 322 ms
 <i> [webpack-dev-middleware] Compiled successfully.
 <i> [webpack-dev-middleware] Compiling...
 <i> [webpack-dev-middleware] assets by status 1.38 MiB [cached] 2 assets

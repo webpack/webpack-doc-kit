@@ -49,37 +49,18 @@ First, make a small change to the project before we begin.
 
 ## Loading CSS
 
-To `import` a CSS file from within a JavaScript module, install the [style-loader](/docs/loaders/style-loader) and [css-loader](/docs/loaders/css-loader), then add them to your [`module` configuration](/docs/api/options#module):
+Webpack understands CSS on its own, so you can `import` a CSS file from a JavaScript module with nothing to install and nothing to configure:
 
-```bash
-npm install --save-dev style-loader css-loader
+```js
+import './style.css';
 ```
 
-```diff displayName="webpack.config.js"
- import path from 'node:path';
- import { fileURLToPath } from 'node:url';
+Webpack parses the file — resolving its `@import` and `url()` references — and extracts it into a `.css` output file next to your bundle. CSS Modules, minification and content hashes all come from the same built-in support; [What's built-in](/guides/modern-web/native-css#whats-built-in) states what it covers and what still needs a loader.
 
- const __filename = fileURLToPath(import.meta.url);
- const __dirname = path.dirname(__filename);
+> [!TIP]
+> Built-in CSS is controlled by [`experiments.css`](/docs/api/options#experimentscss), which defaults to `'auto'`: it turns itself on unless a `module.rules` entry with a loader already matches your `.css` files. That means an existing loader-based setup keeps working untouched — see [the migration guide](/guides/modern-web/native-css#migration-guide).
 
- export default {
-   entry: './src/index.js',
-   output: {
-     filename: 'bundle.js',
-     path: path.resolve(__dirname, 'dist'),
-   },
-+  module: {
-+    rules: [
-+      {
-+        test: /\.css$/i,
-+        use: ['style-loader', 'css-loader'],
-+      },
-+    ],
-+  },
- };
-```
-
-Loaders can be chained together, with each loader in the chain transforming the resource it receives. The chain runs in reverse order, from right to left.
+Preprocessors still use loaders, and loaders can be chained together, with each loader in the chain transforming the resource it receives. The chain runs in reverse order, from right to left.
 
 For example, consider the following rule:
 
@@ -90,13 +71,14 @@ export default {
       {
         test: /\.scss$/i,
         use: ['postcss-loader', 'sass-loader'],
+        type: 'css/auto',
       },
     ],
   },
 };
 ```
 
-Although `postcss-loader` is listed before `sass-loader` in the `use` array, webpack executes `sass-loader` first to compile Sass into CSS, then runs `postcss-loader` on the result. If this order isn't respected, webpack may throw errors.
+Although `postcss-loader` is listed before `sass-loader` in the `use` array, webpack executes `sass-loader` first to compile Sass into CSS, then runs `postcss-loader` on the result. If this order isn't respected, webpack may throw errors. The `type: 'css/auto'` tells webpack to take the CSS that comes out of the chain through its own CSS pipeline.
 
 ```diff displayName="project"
   webpack-demo
@@ -142,23 +124,38 @@ $ npm run build
 
 ...
 [webpack-cli] Compilation finished
-asset bundle.js 72.6 KiB [emitted] [minimized] (name: main) 1 related asset
-runtime modules 1000 bytes 5 modules
-orphan modules 326 bytes [orphan] 1 module
-cacheable modules 539 KiB
-  modules by path ./node_modules/ 538 KiB
-    ./node_modules/lodash/lodash.js 530 KiB [built] [code generated]
-    ./node_modules/style-loader/dist/runtime/injectStylesIntoStyleTag.js 6.67 KiB [built] [code generated]
-    ./node_modules/css-loader/dist/runtime/api.js 1.57 KiB [built] [code generated]
-  modules by path ./src/ 965 bytes
-    ./src/index.js + 1 modules 639 bytes [built] [code generated]
-    ./node_modules/css-loader/dist/cjs.js!./src/style.css 326 bytes [built] [code generated]
-webpack 5.x.x compiled successfully in 2231 ms
+asset bundle.js 69.6 KiB [emitted] [minimized] (name: main) 1 related asset
+asset bundle.css 17 bytes [emitted] [minimized] (name: main)
+runtime modules 1020 bytes 6 modules
+cacheable modules 533 KiB (javascript) 23 bytes (css)
+  ./src/index.js + 1 modules 313 bytes [built] [code generated]
+  ./node_modules/lodash/lodash.js 533 KiB [built] [code generated]
+  css ./src/style.css 23 bytes [built] [code generated]
+webpack 5.x.x compiled successfully in 1689 ms
 ```
 
-Open `dist/index.html` in your browser again and you should see `Hello webpack` styled in red. To check what webpack did, inspect the page rather than viewing the page source; the source won't reflect the result because the `<style>` tag is created dynamically by JavaScript. Look at the page's head tags, and you should find the style block we imported in `index.js`.
+Webpack extracted the CSS into its own file, `bundle.css` — the name follows [`output.cssFilename`](/docs/api/options#outputcssfilename), which defaults from `output.filename`. Link it from the page:
 
-Note that you can, and usually should, [minimize CSS](/docs/plugins/mini-css-extract-plugin/#minimizing-for-production) for faster load times in production. On top of that, loaders exist for just about every flavor of CSS you can think of, including [postcss](/docs/loaders/postcss-loader), [sass](/docs/loaders/sass-loader), and [less](/docs/loaders/less-loader).
+```diff displayName="dist/index.html"
+ <!DOCTYPE html>
+ <html>
+   <head>
+     <meta charset="utf-8" />
+     <title>Asset Management</title>
++    <link rel="stylesheet" href="bundle.css" />
+   </head>
+   <body>
+     <script src="bundle.js"></script>
+   </body>
+ </html>
+```
+
+Open up `dist/index.html` in your browser again and you should see that `Hello webpack` is now styled in red.
+
+> [!TIP]
+> A separate stylesheet is the default because the browser can fetch it in parallel with the bundle and cache it on its own. If you would rather have the styles injected from JavaScript at runtime, set [`exportType: 'style'`](/guides/modern-web/native-css#output-modes-exporttype) and no `<link>` is needed.
+
+Minification is built in too: in [`mode: 'production'`](/docs/api/options#mode) webpack minifies the emitted CSS with no extra plugin, and can maintain vendor prefixes for your browserslist target — see [Minification](/guides/modern-web/native-css#minification). On top of that, loaders exist for pretty much any flavor of CSS you can think of – [postcss](/docs/loaders/postcss-loader), [sass](/docs/loaders/sass-loader), and [less](/docs/loaders/less-loader) to name a few.
 
 ## Loading Images
 
@@ -177,22 +174,18 @@ Now that CSS is in place, what about images such as backgrounds and icons? Since
      filename: 'bundle.js',
      path: path.resolve(__dirname, 'dist'),
    },
-   module: {
-     rules: [
-       {
-         test: /\.css$/i,
-         use: ['style-loader', 'css-loader'],
-       },
++  module: {
++    rules: [
 +      {
 +        test: /\.(png|svg|jpg|jpeg|gif)$/i,
 +        type: 'asset/resource',
 +      },
-     ],
-   },
++    ],
++  },
  };
 ```
 
-Now, when you write `import MyImage from './my-image.png'`, the image is processed and added to your `output` directory, and the `MyImage` variable holds its final URL after processing. When you use the [css-loader](/docs/loaders/css-loader) as shown above, the same thing happens for `url('./my-image.png')` inside your CSS: the loader recognizes the local file and replaces the `'./my-image.png'` path with the final path to the image in your `output` directory. The [html-loader](/docs/loaders/html-loader) handles `<img src="./my-image.png" />` the same way.
+Now, when you `import MyImage from './my-image.png'`, that image will be processed and added to your `output` directory _and_ the `MyImage` variable will contain the final url of that image after processing. The same happens for a `url('./my-image.png')` inside your CSS: webpack recognizes it as a local file and rewrites the path to the final one in your `output` directory. With [`experiments.html`](/docs/api/options#experimentshtml) enabled, `<img src="./my-image.png" />` in an HTML file is handled the same way — see [Native HTML](/guides/modern-web/native-html).
 
 Let's add an image to the project to see this in action. You can use any image you like.
 
@@ -249,25 +242,20 @@ $ npm run build
 
 ...
 [webpack-cli] Compilation finished
-assets by status 9.88 KiB [cached] 1 asset
-asset bundle.js 73.4 KiB [emitted] [minimized] (name: main) 1 related asset
-runtime modules 1.82 KiB 6 modules
-orphan modules 326 bytes [orphan] 1 module
-cacheable modules 540 KiB (javascript) 9.88 KiB (asset)
-  modules by path ./node_modules/ 539 KiB
-    modules by path ./node_modules/css-loader/dist/runtime/*.js 2.38 KiB
-      ./node_modules/css-loader/dist/runtime/api.js 1.57 KiB [built] [code generated]
-      ./node_modules/css-loader/dist/runtime/getUrl.js 830 bytes [built] [code generated]
-    ./node_modules/lodash/lodash.js 530 KiB [built] [code generated]
-    ./node_modules/style-loader/dist/runtime/injectStylesIntoStyleTag.js 6.67 KiB [built] [code generated]
-  modules by path ./src/ 1.45 KiB (javascript) 9.88 KiB (asset)
-    ./src/index.js + 1 modules 794 bytes [built] [code generated]
-    ./src/icon.png 42 bytes (javascript) 9.88 KiB (asset) [built] [code generated]
-    ./node_modules/css-loader/dist/cjs.js!./src/style.css 648 bytes [built] [code generated]
-webpack 5.x.x compiled successfully in 1972 ms
+asset bundle.js 70.1 KiB [emitted] [minimized] (name: main) 1 related asset
+asset 86c447381066a936d5c5.png 7.67 KiB [emitted] [immutable] [from: src/icon.png] (auxiliary name: main)
+asset bundle.css 58 bytes [emitted] [minimized] (name: main)
+runtime modules 1.95 KiB 7 modules
+cacheable modules 534 KiB (javascript) 58 bytes (css) 7.67 KiB (asset) 42 bytes (asset-url)
+  javascript modules 534 KiB
+    ./src/index.js + 1 modules 511 bytes [built] [code generated]
+    ./node_modules/lodash/lodash.js 533 KiB [built] [code generated]
+  css ./src/style.css 58 bytes [built] [code generated]
+  ./src/icon.png 7.67 KiB (asset) 42 bytes (javascript) 42 bytes (asset-url) [built] [code generated]
+webpack 5.x.x compiled successfully in 1684 ms
 ```
 
-If everything worked, you should see your icon as a repeating background and an `img` element next to the `Hello webpack` text. Inspect that element and you'll notice the filename has changed to something like `29822eaa871e8eadeaa4.png`, which means webpack found the file in the `src` folder and processed it.
+If all went well, you should now see your icon as a repeating background, as well as an `img` element beside our `Hello webpack` text. If you inspect this element, you'll see that the actual filename has changed to something like `86c447381066a936d5c5.png`. This means webpack found our file in the `src` folder and processed it!
 
 ## Loading Fonts
 
@@ -288,10 +276,6 @@ What about other assets like fonts? Asset Modules output any file you load throu
    },
    module: {
      rules: [
-       {
-         test: /\.css$/i,
-         use: ['style-loader', 'css-loader'],
-       },
        {
          test: /\.(png|svg|jpg|jpeg|gif)$/i,
          type: 'asset/resource',
@@ -324,7 +308,7 @@ Add some font files to your project:
    └── /node_modules
 ```
 
-With the loader configured and the fonts in place, you can reference them through an `@font-face` declaration. webpack picks up the local `url(...)` directive just as it did with the image:
+With the rule configured and the fonts in place, you can reference them through an `@font-face` declaration. webpack picks up the local `url(...)` directive just as it did with the image:
 
 ```diff displayName="src/style.css"
 +@font-face {
@@ -349,27 +333,22 @@ $ npm run build
 
 ...
 [webpack-cli] Compilation finished
-assets by status 9.88 KiB [cached] 1 asset
-assets by info 33.2 KiB [immutable]
-  asset 55055dbfc7c6a83f60ba.woff 18.8 KiB [emitted] [immutable] [from: src/my-font.woff] (auxiliary name: main)
-  asset 8f717b802eaab4d7fb94.woff2 14.5 KiB [emitted] [immutable] [from: src/my-font.woff2] (auxiliary name: main)
-asset bundle.js 73.7 KiB [emitted] [minimized] (name: main) 1 related asset
-runtime modules 1.82 KiB 6 modules
-orphan modules 326 bytes [orphan] 1 module
-cacheable modules 541 KiB (javascript) 43.1 KiB (asset)
-  javascript modules 541 KiB
-    modules by path ./node_modules/ 539 KiB
-      modules by path ./node_modules/css-loader/dist/runtime/*.js 2.38 KiB 2 modules
-      ./node_modules/lodash/lodash.js 530 KiB [built] [code generated]
-      ./node_modules/style-loader/dist/runtime/injectStylesIntoStyleTag.js 6.67 KiB [built] [code generated]
-    modules by path ./src/ 1.98 KiB
-      ./src/index.js + 1 modules 794 bytes [built] [code generated]
-      ./node_modules/css-loader/dist/cjs.js!./src/style.css 1.21 KiB [built] [code generated]
-  asset modules 126 bytes (javascript) 43.1 KiB (asset)
-    ./src/icon.png 42 bytes (javascript) 9.88 KiB (asset) [built] [code generated]
-    ./src/my-font.woff2 42 bytes (javascript) 14.5 KiB (asset) [built] [code generated]
-    ./src/my-font.woff 42 bytes (javascript) 18.8 KiB (asset) [built] [code generated]
-webpack 5.x.x compiled successfully in 2142 ms
+assets by status 7.67 KiB [cached] 1 asset
+assets by status 33.5 KiB [emitted]
+  asset f32e23c95fbf20947766.woff 18.8 KiB [emitted] [immutable] [from: src/my-font.woff] (auxiliary name: main)
+  asset f8668ded30a04fd1aed7.woff2 14.5 KiB [emitted] [immutable] [from: src/my-font.woff2] (auxiliary name: main)
+  asset bundle.css 237 bytes [emitted] [minimized] (name: main)
+asset bundle.js 70.1 KiB [compared for emit] [minimized] (name: main) 1 related asset
+runtime modules 1.95 KiB 7 modules
+cacheable modules 534 KiB (javascript) 41 KiB (asset) 126 bytes (asset-url) 255 bytes (css)
+  modules by path ./src/ 553 bytes (javascript) 41 KiB (asset) 126 bytes (asset-url)
+    ./src/index.js + 1 modules 511 bytes [built] [code generated]
+    ./src/icon.png 7.67 KiB (asset) 42 bytes (javascript) 42 bytes (asset-url) [built] [code generated]
+    ./src/my-font.woff2 14.5 KiB (asset) 42 bytes (asset-url) [built] [code generated]
+    ./src/my-font.woff 18.8 KiB (asset) 42 bytes (asset-url) [built] [code generated]
+  ./node_modules/lodash/lodash.js 533 KiB [built] [code generated]
+  css ./src/style.css 255 bytes [built] [code generated]
+webpack 5.x.x compiled successfully in 1644 ms
 ```
 
 Open `dist/index.html` again and check whether the `Hello webpack` text now uses the new font. If everything went well, you should see the change.
@@ -397,10 +376,6 @@ npm install --save-dev csv-loader xml-loader
    },
    module: {
      rules: [
-       {
-         test: /\.css$/i,
-         use: ['style-loader', 'css-loader'],
-       },
        {
          test: /\.(png|svg|jpg|jpeg|gif)$/i,
          type: 'asset/resource',
@@ -577,10 +552,6 @@ Then configure them in your webpack configuration:
    module: {
      rules: [
        {
-         test: /\.css$/i,
-         use: ['style-loader', 'css-loader'],
-       },
-       {
          test: /\.(png|svg|jpg|jpeg|gif)$/i,
          type: 'asset/resource',
        },
@@ -728,10 +699,6 @@ The next guides won't use all the assets we've added here, so let's clean up to 
 -  module: {
 -    rules: [
 -      {
--        test: /\.css$/i,
--        use: ['style-loader', 'css-loader'],
--      },
--      {
 -        test: /\.(png|svg|jpg|jpeg|gif)$/i,
 -        type: 'asset/resource',
 -      },
@@ -817,13 +784,49 @@ The next guides won't use all the assets we've added here, so let's clean up to 
 Finally, remove the dependencies we added earlier:
 
 ```bash
-npm uninstall css-loader csv-loader json5 style-loader toml xml-loader yamljs
+npm uninstall csv-loader json5 toml xml-loader yamljs
 ```
 
 ## Next guide
 
 Let's move on to [Output Management](https://webpack.js.org/guides/output-management/).
 
-## Further Reading
+## Legacy: `style-loader` and `css-loader`
+
+Older tutorials, and many generated answers, start this guide by installing `style-loader` and `css-loader`. That is no longer the recommended setup: everything shown in [Loading CSS](#loading-css) works without them. Reach for the loaders only if you are on a webpack version without built-in CSS, or need one of the loader options listed under [What's built-in](/guides/modern-web/native-css#whats-built-in).
+
+<details>
+<summary>Loading CSS with the deprecated loaders (webpack 5 before 5.109.0)</summary>
+
+Install the loader versions that match your webpack and Node.js versions:
+
+```bash
+# webpack 5.27.0 or later, Node.js 18.12.0 or later
+npm install --save-dev style-loader css-loader
+
+# webpack 5.0.0 or later, Node.js 12.13.0 or later
+npm install --save-dev style-loader@3 css-loader@6
+```
+
+```js displayName="webpack.config.js"
+export default {
+  module: {
+    rules: [
+      {
+        test: /\.css$/i,
+        use: ['style-loader', 'css-loader'],
+      },
+    ],
+  },
+};
+```
+
+`css-loader` turns the stylesheet into a JavaScript module and `style-loader` injects it into the page as a `<style>` tag at runtime, so no `.css` file is emitted. On webpack 5.109.0 and later, a rule like this one turns the built-in CSS support off for `.css` files while [`experiments.css`](/docs/api/options#experimentscss) is `'auto'` (the default), so the build keeps working as before.
+
+If built-in CSS is forced on with `experiments.css: true` or `experiments.futureDefaults`, it handles `.css` files instead of the loaders — add `type: 'javascript/auto'` to this rule to keep the loaders in charge. Either way, follow the [migration guide](/guides/modern-web/native-css#migration-guide) (or run its codemod) to drop the loaders.
+
+</details>
+
+## Further reading
 
 - [Loading Fonts](https://survivejs.com/webpack/loading/fonts/) on SurviveJS

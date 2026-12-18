@@ -222,9 +222,7 @@ cacheable modules 530 KiB
 webpack 5.x.x compiled successfully in 241 ms
 ```
 
-Here are some other useful community plugins and loaders for splitting code:
-
-- [`mini-css-extract-plugin`](/docs/plugins/mini-css-extract-plugin): Useful for splitting CSS out of the main application.
+CSS is split the same way: webpack extracts a stylesheet per chunk on its own, so a lazily imported CSS file arrives with the chunk that needs it — see [Native CSS](/guides/modern-web/native-css).
 
 ## Dynamic Imports
 

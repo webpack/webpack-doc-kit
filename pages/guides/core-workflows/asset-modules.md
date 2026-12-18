@@ -129,7 +129,7 @@ All `.png` files will be emitted to the output directory and their paths will be
 
 ### Custom output filename
 
-By default, `asset/resource` modules are emitted into the output directory using the `[hash][ext][query]` filename template.
+By default, `asset/resource` modules are emitted into the output directory using the `[hash][ext][query][fragment]` filename template.
 
 You can change this template by setting [`output.assetModuleFilename`](/docs/api/options#outputassetmodulefilename) in your webpack configuration:
 
@@ -338,10 +338,10 @@ new URL(
 // target: webworker
 new URL(`${__webpack_public_path__}logo.svg`, self.location);
 
-// target: node, node-webkit, nwjs, electron-main, electron-renderer, electron-preload, async-node
+// target: node, node-webkit, nwjs, electron-main, electron-preload, async-node
 new URL(
   `${__webpack_public_path__}logo.svg`,
-  require('node:url').pathToFileUrl(__filename)
+  require('node:url').pathToFileURL(__filename)
 );
 ```
 

@@ -32,27 +32,29 @@ webpack-demo
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
    entry: './src/index.js',
-   plugins: [
-     new HtmlWebpackPlugin({
--      title: 'Output Management',
-+      title: 'Caching',
-     }),
-   ],
++  experiments: {
++    html: true,
++  },
    output: {
++    html: {
++      title: 'Caching',
++    },
 -    filename: 'bundle.js',
 +    filename: '[name].[contenthash].js',
++    htmlFilename: 'index.html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
    },
  };
 ```
+
+[`output.html`](/docs/api/options#outputhtml) writes a document around the entry and injects its chunks, so the page tracks the hashed filenames on every build.
 
 Running the build script, `npm run build`, with this configuration should produce output like the following:
 
@@ -86,20 +88,21 @@ As we saw in [code splitting](/guides/optimization/code-splitting), the [`SplitC
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
    entry: './src/index.js',
-   plugins: [
-     new HtmlWebpackPlugin({
-       title: 'Caching',
-     }),
-   ],
+   experiments: {
+     html: true,
+   },
    output: {
+     html: {
+       title: 'Caching',
+     },
      filename: '[name].[contenthash].js',
+     htmlFilename: 'index.html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
    },
@@ -130,20 +133,21 @@ It's also good practice to extract third-party libraries, such as `lodash` or `r
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
    entry: './src/index.js',
-   plugins: [
-     new HtmlWebpackPlugin({
-       title: 'Caching',
-     }),
-   ],
+   experiments: {
+     html: true,
+   },
    output: {
+     html: {
+       title: 'Caching',
+     },
      filename: '[name].[contenthash].js',
+     htmlFilename: 'index.html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
    },
@@ -227,31 +231,32 @@ After running another build, we'd expect only the `main` bundle's hash to change
 ...
 ```
 
-All three hashes changed. This is because, by default, each `module.id` is assigned incrementally based on resolution order. When that order changes, the IDs change too. To recap:
+All three hashes changed. This happens when each `module.id` is assigned from the resolution order (`optimization.moduleIds: 'natural'`), which webpack 5 only does by default for `mode: 'none'`. When that order changes, the IDs change too. To recap:
 
 - The `main` bundle changed because of its new content.
 - The `vendor` bundle changed because its `module.id` changed.
 - The `runtime` bundle changed because it now references a new module.
 
-The first and last changes are expected; it's the `vendor` hash we want to keep stable. Let's set [`optimization.moduleIds`](/docs/api/options#optimizationmoduleids) to `'deterministic'`:
+The first and last changes are expected; it's the `vendor` hash we want to keep stable. `production` mode already defaults [`optimization.moduleIds`](/docs/api/options#optimizationmoduleids) to `'deterministic'` and `development` mode to `'named'`, both stable across builds. Setting `'deterministic'` explicitly keeps the IDs stable regardless of `mode`:
 
 ```diff displayName="webpack.config.js"
  import path from 'node:path';
  import { fileURLToPath } from 'node:url';
- import HtmlWebpackPlugin from 'html-webpack-plugin';
 
  const __filename = fileURLToPath(import.meta.url);
  const __dirname = path.dirname(__filename);
 
  export default {
    entry: './src/index.js',
-   plugins: [
-     new HtmlWebpackPlugin({
-       title: 'Caching',
-     }),
-   ],
+   experiments: {
+     html: true,
+   },
    output: {
+     html: {
+       title: 'Caching',
+     },
      filename: '[name].[contenthash].js',
+     htmlFilename: 'index.html',
      path: path.resolve(__dirname, 'dist'),
      clean: true,
    },
@@ -319,6 +324,32 @@ Entrypoint main = runtime.725a1a51ede5ae0cfde0.js vendors.55e79e5927a639d21a1b.j
 ```
 
 Both builds produced `55e79e5927a639d21a1b` in the `vendor` bundle's filename, exactly as we wanted.
+
+## Deploying a new build
+
+Content hashes make every deploy emit a new set of filenames, and that interacts with [code splitting](/guides/optimization/code-splitting) in a way worth planning for: a visitor who loaded the page before the deploy is running the _old_ entry chunk, which asks for the old filename of an async chunk. If that file is gone from the server, the `import()` rejects and the application sees a `ChunkLoadError` — usually as a route or a lazily loaded widget that fails for exactly as long as the tab stays open.
+
+The fix is on the deployment side, not in the configuration. Two measures cover it:
+
+**Keep the previous build's assets around.** Serving old files costs little and makes the error disappear for anyone who loaded the page before the deploy. Copy the new build over the old one instead of replacing the directory; if you clean the output directory on build, [`output.clean`](/docs/api/options#outputclean) accepts a `keep` predicate, and a CDN can expire the old objects after a day or so rather than on the next deploy.
+
+**Handle the rejection anyway.** No retention window covers a tab left open over a weekend, so treat a failed chunk load as "this page is out of date" and reload it:
+
+```js
+async function loadWidget() {
+  try {
+    return await import('./widget.js');
+  } catch {
+    // the deploy removed the chunk this build asks for
+    globalThis.location.reload();
+  }
+}
+```
+
+> [!TIP]
+> Reloading unconditionally will loop if the chunk is missing for another reason — a broken deploy, an offline user. Reload at most once (record it in `sessionStorage`), and surface a "new version available, reload" prompt instead when you already have one.
+
+Two related options: [`output.chunkLoadTimeout`](/docs/api/options#outputchunkloadtimeout) sets how long webpack waits before rejecting, and [`output.crossOriginLoading`](/docs/api/options#outputcrossoriginloading) is needed to get a useful error rather than an opaque one when chunks are served from a different origin.
 
 ## Conclusion
 

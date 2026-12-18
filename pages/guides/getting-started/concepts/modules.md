@@ -30,15 +30,17 @@ webpack supports the following module types natively:
 - AMD modules
 - [Assets](/guides/core-workflows/asset-modules)
 - WebAssembly modules
+- [CSS](/guides/modern-web/native-css)
+- [HTML](/guides/modern-web/native-html)
 
 Beyond these, webpack supports modules written in many other languages and preprocessors through _loaders_. Loaders tell webpack **how** to process non-native modules and how to include their dependencies in your bundles. The webpack community has built loaders for a wide range of popular languages and language processors, including:
 
-- [CoffeeScript](http://coffeescript.org)
+- [CoffeeScript](https://coffeescript.org)
 - [TypeScript](https://www.typescriptlang.org)
 - [ESNext (Babel)](https://babeljs.io)
-- [Sass](http://sass-lang.com)
-- [Less](http://lesscss.org)
-- [Stylus](http://stylus-lang.com)
+- [Sass](https://sass-lang.com)
+- [Less](https://lesscss.org)
+- [Stylus](https://stylus-lang.com)
 - [Elm](https://elm-lang.org/)
 
 And many more. In short, webpack offers a powerful, rich API for customization that lets you use it with **any stack** while remaining **non-opinionated** about your development, testing, and production workflows.

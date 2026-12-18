@@ -121,3 +121,56 @@ A [few placeholders](/docs/api/options#outputfilename) are available in these fi
 - `[id]` — the chunk id (e.g. `[id].js` → `485.js`)
 - `[name]` — the chunk name (e.g. `[name].js` → `app.js`); if a chunk has no name, its id is used instead
 - `[contenthash]` — an md4 hash of the output file's content (e.g. `[contenthash].js` → `4ea6ff1de66c537eb9b2.js`)
+
+## The build lifecycle
+
+Those parts are produced in a fixed order, and every build runs the same phases. Plugins hook into them: [compiler hooks](/docs/api/classes/Compiler) mark the phases themselves, [compilation hooks](/docs/api/classes/Compilation) cover everything inside `make` and `seal`.
+
+```text
+compiler created
+  environment -> afterEnvironment -> entryOption -> afterPlugins
+  -> afterResolvers -> initialize
+  |
+run (or watch)
+  beforeRun -> run
+  |
+compile                        one Compilation per build
+  beforeCompile -> compile -> thisCompilation -> compilation
+  |
+make                           files become modules
+  addEntry -> resolve -> buildModule -> succeedModule
+  ...repeated for every dependency found...
+  finishMake -> finishModules
+  |
+seal                           modules become chunks, chunks become assets
+  seal -> optimizeDependencies
+  -> beforeChunks -> afterChunks
+  -> optimize -> optimizeModules -> optimizeChunks -> optimizeTree
+  -> moduleIds -> chunkIds
+  -> codeGeneration -> runtimeRequirements -> beforeHash -> afterHash
+  -> processAssets -> afterProcessAssets -> afterSeal
+  |
+emit                           assets become files
+  afterCompile -> shouldEmit -> emit -> assetEmitted -> afterEmit
+  |
+done
+  done -> afterDone
+```
+
+Two phases carry most of the work.
+
+**`make`** builds the module graph. Each entry is handed to a module factory, which resolves the request to a file. The module is then built — its [loaders](/guides/getting-started/concepts/loaders) run over the source, and the result is parsed for dependencies. Every dependency found is resolved and built the same way, so the graph grows outwards until nothing new is reached. [`finishModules`](/docs/api/classes/Compilation#compilationhooksfinishmodules) is the first point at which the whole graph exists.
+
+**`seal`** turns that graph into output. Modules are assigned to chunks, the chunk graph is optimized, ids and hashes are assigned, and code is generated — and only then do assets exist. That ordering is why asset work belongs in [`processAssets`](/docs/api/classes/Compilation#compilationhooksprocessassets) rather than in the compiler's [`emit`](/docs/api/classes/Compiler#compilerhooksemit) hook, which runs after the compilation is already sealed.
+
+| To                                   | Tap                                                                                                                                                                  |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| see or change how a request resolves | the [`normalModuleFactory`](/docs/api/classes/Compiler#compilerhooksnormalmodulefactory) hooks                                                                       |
+| read a module once it is built       | [`succeedModule`](/docs/api/classes/Compilation#compilationhookssucceedmodule)                                                                                       |
+| act once the graph is complete       | [`finishModules`](/docs/api/classes/Compilation#compilationhooksfinishmodules)                                                                                       |
+| change how modules land in chunks    | [`optimizeChunks`](/docs/api/classes/Compilation#compilationhooksoptimizechunks)                                                                                     |
+| add, edit or remove an asset         | [`processAssets`](/docs/api/classes/Compilation#compilationhooksprocessassets), at the matching [stage](/docs/api/classes/Compilation#compilationhooksprocessassets) |
+| read the finished build              | [`done`](/docs/api/classes/Compiler#compilerhooksdone)                                                                                                               |
+
+> [!TIP]
+> In watch mode the compiler is reused and everything from `compile` down runs again per rebuild, on a new [`Compilation`](/docs/api/classes/Compilation).

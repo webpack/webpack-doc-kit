@@ -5,14 +5,20 @@ authors: phoekerson,avivkeller,alexander-akait
 
 # Native CSS
 
-This guide walks through webpack's built-in CSS handling, enabled with `experiments.css`, and how to migrate an existing setup off `css-loader`, `style-loader`, and `mini-css-extract-plugin`.
+This guide walks through webpack's built-in CSS handling, controlled by `experiments.css`, and how to migrate an existing setup off `css-loader`, `style-loader`, and `mini-css-extract-plugin`.
 
-> [!WARNING]
-> `experiments.css` is still experimental. It is expected to become the default in webpack v6, but its behavior may continue to change while development is ongoing.
+> [!TIP]
+> Native CSS is stable and the recommended way to load CSS in webpack 5.109.0 and later — it is on by default, with no configuration. Use it instead of `css-loader`, `style-loader` and `mini-css-extract-plugin`, which are deprecated. The option keeps its `experiments.css` name until webpack v6 makes it unconditional.
 
 ## Getting started
 
-Turn on native CSS support in your webpack configuration:
+On webpack 5.109.0 or later there is nothing to install and nothing to configure — import a `.css` file and webpack handles it:
+
+```js
+import './styles.css';
+```
+
+[`experiments.css`](/docs/api/options#experimentscss) defaults to `'auto'`, which turns the built-in support on as long as no `module.rules` entry already claims `.css` files. Set it to `true` yourself only when you add such a rule — for example to run `postcss-loader` on `.css` files:
 
 ```js displayName="webpack.config.js"
 export default {
@@ -22,7 +28,25 @@ export default {
 };
 ```
 
-With this option enabled, webpack understands `.css` files as first-class modules — parsing `@import` and `url()`, extracting stylesheets, generating content hashes, and supporting CSS Modules — without `css-loader`, `style-loader`, or `mini-css-extract-plugin`.
+Either way, webpack understands `.css` files as first-class modules: it parses them itself instead of handing them to a loader.
+
+## What's built-in
+
+"Built-in" means webpack does the work itself, with no loader in the chain — not that it covers everything the CSS loaders do. The scope is exactly this:
+
+| Built in                                                                                           | Still needs a loader or plugin                                                                           |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Parsing `.css`; resolving `@import` and `url()` / `image-set()` / `src()` / `image()`              | **Preprocessors** — Sass, Less, Stylus and PostCSS always keep their loaders                             |
+| [CSS Modules](#css-modules): `composes`, `@value`, `:export`, `:local()` / `:global()`             | `css-loader`'s `importLoaders`, `localIdentRegExp`, `getJSON`, and the `url` / `import` filter callbacks |
+| [Extracting](#output-modes-exporttype) a `.css` file, or injecting a `<style>` tag at runtime      | `style-loader`'s `insert`, `attributes`, `styleTagTransform`, and its lazy / singleton injection modes   |
+| Content hashes, [minification](#minification) and browserslist [vendor prefixes](#vendor-prefixes) | Anything a PostCSS plugin does beyond `@custom-media` / `@custom-selector`                               |
+| [`@custom-media` and `@custom-selector`](#custom-media-and-custom-selectors)                       |                                                                                                          |
+| Hot Module Replacement for stylesheets                                                             |                                                                                                          |
+
+So a project whose CSS setup is `css-loader` + `style-loader` (or `mini-css-extract-plugin`) with default options needs no CSS loader at all. A project that reaches for the options in the right-hand column keeps that loader for the files that need it — the two can coexist, rule by rule.
+
+> [!TIP]
+> Since webpack 5.109.0 the option defaults to `'auto'`: built-in CSS support turns on unless a [`module.rules`](/docs/api/options#modulerules) entry with a loader (or an explicit module type) already matches `.css` files. An existing `css-loader` setup therefore keeps working untouched, and you can migrate one rule at a time. Set it to `true` to force the native support, or `false` to switch it off.
 
 ## Importing CSS
 
@@ -48,14 +72,85 @@ webpack processes the CSS and includes it in the build output.
 
 Native CSS introduces four [`Rule.type`](/docs/api/options#modulerules) values. Knowing which one applies is the key to migrating, because each maps to a different `css-loader` `modules.mode`:
 
-| Type         | Scoping                                                                         | `css-loader` equivalent  |
-| ------------ | ------------------------------------------------------------------------------- | ------------------------ |
-| `css`        | Global, no CSS Modules parsing                                                  | `modules: false`         |
-| `css/global` | Global selectors, but `:local()` is honored                                     | `modules.mode: 'global'` |
-| `css/module` | Local by default, `:global()` escapes to global                                 | `modules.mode: 'local'`  |
-| `css/auto`   | Picks `css/module` for `*.module.css` / `*.modules.css`, otherwise `css/global` | `modules.auto: true`     |
+| Type         | Scoping                                                                                                         | `css-loader` equivalent  |
+| ------------ | --------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `css`        | Global, no CSS Modules parsing                                                                                  | `modules: false`         |
+| `css/global` | Global selectors, but `:local()` is honored                                                                     | `modules.mode: 'global'` |
+| `css/module` | Local by default, `:global()` escapes to global                                                                 | `modules.mode: 'local'`  |
+| `css/auto`   | Picks `css/module` for `*.module.css` / `*.modules.css`, otherwise plain `css` (global, no CSS Modules parsing) | `modules.auto: true`     |
 
 The default rule webpack adds for `/\.css$/i` is `css/auto`, so `*.module.css` files become CSS Modules and everything else stays global — matching the most common `css-loader` configuration out of the box.
+
+## How `css/auto` handles each file
+
+`css/auto` decides per file, by name: a resource path matching `/\.modules?\.[^.]+$/i` is parsed as a CSS Module (`css/module`), anything else as plain global CSS (`css`). The test looks at the file name only, with any extension — so it applies just as well to the output of a [preprocessor rule](#6-keep-using-preprocessors-sass-less-postcss) as to `.css` files.
+
+Given this project, with no CSS configuration at all apart from one Sass rule:
+
+```js displayName="webpack.config.js"
+export default {
+  module: {
+    rules: [
+      {
+        test: /\.s[ac]ss$/i,
+        use: ['sass-loader'],
+        type: 'css/auto',
+      },
+    ],
+  },
+};
+```
+
+```js displayName="src/index.js"
+import './reset.css';
+import './layout.scss';
+import * as button from './button.module.scss';
+import * as card from './card.module.css';
+```
+
+each file is handled like this (class names from a project whose `package.json` `name` is `my-app`):
+
+| File                 | Parsed as             | What the `import` gives JavaScript | Emitted selector, `development`         | Emitted selector, `production` |
+| -------------------- | --------------------- | ---------------------------------- | --------------------------------------- | ------------------------------ |
+| `reset.css`          | `css` — global        | nothing (side-effect import)       | `.title` — unchanged                    | `.title`                       |
+| `layout.scss`        | `css` — global        | nothing (side-effect import)       | `.layout .sidebar` — unchanged          | `.layout .sidebar`             |
+| `button.module.scss` | `css/module` — scoped | `button.button`                    | `.my-app-src_button_module_scss-button` | `.pRFShR`                      |
+| `card.module.css`    | `css/module` — scoped | `card.card`, `card['card-title']`  | `.my-app-src_card_module_css-card`      | `.-Nx8GA`                      |
+
+All four end up in the same extracted `main.css`, in import order. Inside a CSS Module, `:global(.theme-dark) .card` keeps `.theme-dark` as written and scopes only `.card`, and `composes` makes the exported value a space-separated list of class names.
+
+To treat a file differently from what its name says, give its rule an explicit type instead: `css/module` makes every matched file scoped, `css/global` keeps selectors global but honors `:local()`, and `css` disables CSS Modules parsing entirely.
+
+### Naming the scoped classes
+
+Scoped class names come from the [`localIdentName`](/docs/api/options#modulegenerator) generator option. It sits directly on the generator options for the module type — `module.generator['css/auto']` for every file the default rule handles, or a rule's own `generator` for a subset:
+
+```js displayName="webpack.config.js"
+export default {
+  module: {
+    generator: {
+      'css/auto': {
+        localIdentName: '[local]_[hash:base64url:5]',
+      },
+    },
+  },
+};
+```
+
+| `localIdentName`                      | `.card` in `src/card.module.css` becomes | Notes                                                                                |
+| ------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------ |
+| `'[uniqueName]-[id]-[local]'`         | `.my-app-src_card_module_css-card`       | Default in `development`. `[id]` is the module id, so it can change between builds.  |
+| `'[fullhash]'`                        | `.-Nx8GA`                                | Default in `production`. The local ident hash, not the compilation hash — see below. |
+| `'[local]_[hash:base64url:5]'`        | `.card_-Nx8G`                            | Readable and short. `[hash]` here is the same local ident hash, cut to 5 characters. |
+| `'[uniqueName]-[local]-[fullhash:6]'` | `.my-app-card--Nx8GA`                    | Prefixes classes when several webpack builds share one page.                         |
+
+The local ident hash is computed from [`localIdentHashSalt`](#generator-options), [`output.uniqueName`](/docs/api/options#outputuniquename), the file path relative to [`context`](/docs/api/options#context) and the local name, so it is stable across builds and across `web` / `node` targets.
+
+> [!TIP]
+> Prefer the `base64url` digest (or the default `[fullhash]`) over `base64` in a template: `base64` can produce `+` and `/`, which are valid in a class name only once escaped, so the stylesheet ends up with selectors such as `.card_Hsi\/i`.
+
+> [!WARNING]
+> [`exportsConvention`](/docs/api/options#modulegenerator) renames the local _before_ `[local]` is interpolated. With `'camel-case-only'`, `.card-title` is exported as `cardTitle` **and** emitted as `.cardTitle` when the template contains `[local]` — keep that in mind if global CSS or tests target the original spelling.
 
 ## CSS Modules
 
@@ -174,7 +269,317 @@ export default {
 };
 ```
 
+## CSS and chunks (`splitChunks`)
+
+With the default `exportType: 'link'`, CSS follows the [chunk graph](/guides/getting-started/concepts/under-the-hood#chunks) exactly like JavaScript does: every chunk that contains CSS modules gets its own `.css` file, named by [`output.cssFilename`](/docs/api/options#outputcssfilename) for initial chunks and [`output.cssChunkFilename`](/docs/api/options#outputcsschunkfilename) for the rest. No plugin decides where styles go — [`optimization.splitChunks`](/docs/api/classes/optimize.SplitChunksPlugin) does, the same way it does for scripts.
+
+Take two entries that both import `shared.css` and `card.module.css`, plus one stylesheet of their own each, and a lazily imported `lazy.css`:
+
+```js
+// home.js
+import './shared.css';
+import './card.module.css';
+import './home.css';
+
+import('./lazy.css');
+```
+
+| `optimization.splitChunks`                                          | Emitted CSS                                        | Result                                                                                               |
+| ------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| default (`chunks: 'async'`)                                         | `home.css`, `about.css`, `[id].css` for `lazy.css` | Shared styles are **duplicated** into each entry's stylesheet; the dynamic import gets its own file. |
+| `{ chunks: 'all' }`                                                 | `home.css`, `about.css`, plus a shared `[id].css`  | Shared modules move to a common chunk once they pass `minSize`; each page loads two stylesheets.     |
+| a cache group with `type: /^css/`, `chunks: 'all'`, `enforce: true` | one `styles.css`                                   | Every stylesheet in one file, loaded by every entry.                                                 |
+
+The loading side needs no configuration: an entry's initial CSS chunks are listed in the entrypoint (and injected by [native HTML](#css-referenced-from-html) when it builds the page), and the runtime inserts a `<link>` for an async chunk's CSS before it resolves the `import()`.
+
+### Splitting by module type
+
+A cache group's [`type`](/docs/api/classes/optimize.SplitChunksPlugin) option selects modules by their module type, which for native CSS is the type the matching rule assigned — `css/auto` for the default rule, but `css/module` or `css/global` for a rule that sets one explicitly. Use a regular expression so the group catches all of them:
+
+```js displayName="webpack.config.js"
+export default {
+  optimization: {
+    splitChunks: {
+      cacheGroups: {
+        styles: {
+          // Matches css, css/auto, css/module and css/global.
+          type: /^css/,
+          name: 'styles',
+          chunks: 'all',
+          enforce: true,
+        },
+      },
+    },
+  },
+};
+```
+
+To keep vendor styles in their own long-cached file instead, combine `type` with `test`:
+
+```js
+export default {
+  optimization: {
+    splitChunks: {
+      cacheGroups: {
+        vendorStyles: {
+          type: /^css/,
+          test: /[\\/]node_modules[\\/]/,
+          name: 'vendor-styles',
+          chunks: 'all',
+          enforce: true,
+        },
+      },
+    },
+  },
+};
+```
+
+> [!TIP]
+> Moving CSS modules between chunks can change the order in which rules reach the page. When two chunks import the same stylesheets in different orders, webpack keeps a consistent order and reports a `Conflicting order` warning; fix it by importing shared stylesheets in the same order everywhere, or by grouping them into one chunk as above.
+
+## Preprocessors, PostCSS and Tailwind
+
+Native CSS replaces `css-loader`, `style-loader` and `mini-css-extract-plugin` — not the tools that _produce_ CSS. Sass, Less, Stylus and PostCSS keep their loaders, and the rule's [`type`](/docs/api/options#modulerules) hands what they output straight to webpack's CSS pipeline, which then resolves `@import` and `url()`, applies CSS Modules, extracts, hashes and minifies it. The loaders that used to sit between them and the page drop out of the chain:
+
+```diff
+ {
+   test: /\.s[ac]ss$/i,
+-  use: ["style-loader", "css-loader", "postcss-loader", "sass-loader"],
++  use: ["postcss-loader", "sass-loader"],
++  type: "css/auto",
+ }
+```
+
+| Tool              | Rule                                                              | `experiments.css: true` needed?                                     |
+| ----------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Sass / SCSS       | `test: /\.s[ac]ss$/i`, `use: ['sass-loader']`, `type: 'css/auto'` | No                                                                  |
+| Less              | `test: /\.less$/i`, `use: ['less-loader']`, `type: 'css/auto'`    | No                                                                  |
+| Stylus            | `test: /\.styl$/i`, `use: ['stylus-loader']`, `type: 'css/auto'`  | No                                                                  |
+| PostCSS, Tailwind | `test: /\.css$/i`, `use: ['postcss-loader']`, `type: 'css/auto'`  | **Yes** — a rule for `.css` files switches the `'auto'` default off |
+
+The last column follows from how [`'auto'`](/docs/api/options#experimentscss) works: any rule that matches `.css` files with a loader or a `type` counts as "this project handles CSS itself", and the build then fails with `No parser registered for css/auto` unless you set `experiments.css: true`. Rules for `.scss`, `.less` or `.styl` don't match `.css` files, so they leave the default alone.
+
+### Sass
+
+```js displayName="webpack.config.js"
+export default {
+  module: {
+    rules: [
+      {
+        test: /\.s[ac]ss$/i,
+        use: ['sass-loader'],
+        type: 'css/auto',
+      },
+    ],
+  },
+};
+```
+
+One rule covers both kinds of file: [`css/auto`](#how-cssauto-handles-each-file) checks the file name, so `button.module.scss` becomes a CSS Module and `layout.scss` stays global. Two Sass specifics to know about:
+
+- **`url()` in partials.** Sass inlines a partial without rewriting its URLs, so `url('./img/icon.png')` inside `partials/_icon.scss` is resolved relative to the `.scss` file that was imported from JavaScript — just as it was with `css-loader`. Write such URLs relative to the entry file, use a [`resolve.alias`](/docs/api/options#resolvealias), or add [`resolve-url-loader`](https://github.com/bholloway/resolve-url-loader), which works in the native chain unchanged:
+
+  ```js
+  export default {
+    module: {
+      rules: [
+        {
+          test: /\.s[ac]ss$/i,
+          use: [
+            'resolve-url-loader',
+            // resolve-url-loader needs the source map to know which file a URL came from.
+            { loader: 'sass-loader', options: { sourceMap: true } },
+          ],
+          type: 'css/auto',
+        },
+      ],
+    },
+  };
+  ```
+
+- **Source maps.** The maps a loader returns are passed on, so with a [`devtool`](/docs/api/options#devtool) set, the emitted `.css.map` points at the original `.scss` partials.
+
+Less and Stylus work the same way with `less-loader` and `stylus-loader`.
+
+### PostCSS and Tailwind CSS
+
+PostCSS runs on plain `.css` files, so its rule needs `experiments.css: true`. For Tailwind CSS v4:
+
+```bash
+npm install --save-dev tailwindcss @tailwindcss/postcss postcss postcss-loader
+```
+
+```js displayName="postcss.config.mjs"
+export default {
+  plugins: {
+    '@tailwindcss/postcss': {},
+  },
+};
+```
+
+```css displayName="src/styles.css"
+@import 'tailwindcss';
+```
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { css: true },
+  module: {
+    rules: [
+      {
+        test: /\.css$/i,
+        use: ['postcss-loader'],
+        type: 'css/auto',
+      },
+    ],
+  },
+};
+```
+
+`postcss-loader` runs Tailwind, which expands `@import 'tailwindcss'` into the utilities your sources use, and webpack bundles the result like any other stylesheet — `*.module.css` files processed by the same rule are still CSS Modules. Tailwind CSS v3 needs the same webpack configuration, with `tailwindcss` (and its `@tailwind` directives) in place of `@tailwindcss/postcss`.
+
+To run PostCSS over Sass output too, list it before the preprocessor — loaders run right to left, so Sass compiles first: `use: ['postcss-loader', 'sass-loader']`.
+
+> [!TIP]
+> If PostCSS only ran `autoprefixer`, you may not need it: the built-in minimizer adds and removes [vendor prefixes](#vendor-prefixes) for your browserslist targets in production. Likewise, [`@custom-media` and `@custom-selector`](#custom-media-and-custom-selectors) are resolved without a plugin.
+
+## Custom media and custom selectors
+
+Native CSS resolves `@custom-media` and `@custom-selector` at build time, so the two rules people most often reach for a PostCSS plugin for need no plugin:
+
+```css displayName="src/styles.css"
+@custom-media --narrow (width <= 40rem);
+@custom-selector :--heading h1, h2, h3;
+
+@media (--narrow) {
+  :--heading {
+    font-size: 1.25rem;
+  }
+}
+```
+
+Resolution is file-local — a definition applies only to the file that declares it, not to the files it `@import`s nor to the whole project. Both are on by default and can be switched off individually with [`module.parser.css.customMedia`](/docs/api/options#moduleparsercss) and [`module.parser.css.customSelectors`](/docs/api/options#moduleparsercss), which is what you want if a PostCSS plugin in your chain already handles them.
+
+## Minification
+
+CSS assets are minified by the built-in minimizer (webpack 5.110.0 or later) whenever [`optimization.minimize`](/docs/api/options#optimizationminimize) is on — which it is by default in `mode: 'production'`. There is nothing to install and nothing to wire up:
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  experiments: { css: true },
+};
+```
+
+That replaces `css-minimizer-webpack-plugin` and the `cssnano` chain behind it. Every transform that preserves what the stylesheet means is on by default — shortening colors, numbers, values and selectors, merging longhands and rules, dropping dead rules, folding `calc()` and other math over constants, normalizing quotes, and writing media queries in their range spelling. Two are off because they change text a script can read back (`rewriteCustomProperties`) or rarely pay for themselves once compressed (`convertLengthUnits`).
+
+Configure them through the object form of `optimization.minimize`:
+
+```js
+export default {
+  mode: 'production',
+  experiments: { css: true },
+  optimization: {
+    minimize: {
+      css: {
+        comments: false,
+        // `getComputedStyle().getPropertyValue()` hands custom property text
+        // back as authored — opt in only if nothing reads it.
+        rewriteCustomProperties: true,
+      },
+    },
+  },
+};
+```
+
+Disable CSS minification alone with `minimize: { css: false }`, leaving JavaScript minification in place. The [Minification](/guides/optimization/minification#css) guide shows each transform on real input.
+
+### Vendor prefixes
+
+The minimizer maintains vendor prefixes for your [browserslist](https://github.com/browserslist/browserslist) target: it adds the `-webkit-` / `-moz-` / `-ms-` spelling of a property, at-rule or pseudo-selector a selected browser still needs, and drops the ones none of them do. For most projects that is `autoprefixer` — and so `postcss-loader` — off the dependency list:
+
+```text displayName=".browserslistrc"
+> 0.5%
+last 2 versions
+not dead
+```
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  target: 'browserslist',
+  experiments: { css: true },
+};
+```
+
+> [!TIP]
+> A [target](/docs/api/options#target) that names no browsers, such as `'web'`, is prefixed for browserslist's `defaults` query since webpack 5.112.0. Turn prefixing off with `optimization.minimize.css.vendorPrefixes: false` when a PostCSS chain already does it.
+
+The minimizer also lowers nesting, media ranges, new color functions, `light-dark()` and other modern syntax for the same targets, and drops prefixes and fallbacks they no longer need — see [CSS Browser Targets](/guides/modern-web/css-browser-targets) for every rewrite with examples.
+
+## Resource hints and font preloading
+
+Assets referenced from CSS can be given `<link rel="preload">` / `prefetch` hints without a plugin. [`module.parser.css.fontPreload`](/docs/api/options#moduleparsercss) seeds one preload for each `@font-face` reachable from an HTML entry's initial CSS — the primary `src` URL only, since preloading every format would download the font twice:
+
+```js displayName="webpack.config.js"
+export default {
+  experiments: { css: true, html: true },
+  output: {
+    // A preload must match the font's CORS fetch.
+    crossOriginLoading: 'anonymous',
+  },
+  module: {
+    parser: {
+      css: {
+        fontPreload: true,
+      },
+    },
+  },
+};
+```
+
+[`module.parser.css.urlHints`](/docs/api/options#moduleparsercss) gives per-asset rules for anything else reached through `url(...)`, and [`output.resourceHints`](/docs/api/options#outputresourcehints) sets them project-wide:
+
+```js
+export default {
+  experiments: { css: true, html: true },
+  module: {
+    parser: {
+      css: {
+        urlHints: [
+          { test: /\.woff2$/, preload: true, as: 'font' },
+          { test: /hero\.avif$/, preload: true, as: 'image' },
+        ],
+      },
+    },
+  },
+};
+```
+
+## CSS referenced from HTML
+
+With [`experiments.html`](/docs/api/options#experimentshtml) enabled, a `<link rel="stylesheet">` in an HTML page becomes a CSS chunk entry and inline `<style>` bodies (and `style=""` attributes) run through this same CSS pipeline — `@import` and `url()` inside them resolve relative to the HTML file, and the minimizer options above apply to them too:
+
+```js displayName="webpack.config.js"
+export default {
+  entry: './src/index.html',
+  experiments: { css: true, html: true },
+};
+```
+
+See the [Native HTML](/guides/modern-web/native-html) guide for the whole HTML story.
+
 ## Migration guide
+
+### Automated migration (codemod)
+
+Most of the migration can be done for you by the [`@webpack/css-plugins-to-native-css`](https://app.codemod.com/registry/@webpack/css-plugins-to-native-css) codemod:
+
+```bash
+npx codemod @webpack/css-plugins-to-native-css
+```
+
+It requires webpack 5.109.0 or later, since it relies on the [`experiments.css: 'auto'`](/docs/api/options#experimentscss) default introduced in that release.
 
 ### At a glance
 
@@ -192,7 +597,11 @@ export default {
 | `css-loader` `modules.namedExport`                        | [`module.parser.css.namedExports`](/docs/api/options#moduleparsercss) (default `true`)                                              |
 | `css-loader` `modules.exportOnlyLocals`                   | generator `exportsOnly`                                                                                                             |
 | `css-loader` `esModule`                                   | generator `esModule` (default `true`)                                                                                               |
-| `css-loader` `exportType: 'string'` / `'css-style-sheet'` | [`exportType: "text"` / `"css-style-sheet"`](#output-modes-exporttype)                                                              |
+| `css-loader` `exportType: 'string'` / `'css-style-sheet'` | [`exportType: 'text'` / `'css-style-sheet'`](#output-modes-exporttype)                                                              |
+| `css-minimizer-webpack-plugin` / `cssnano`                | [`optimization.minimize`](#minification) — on by default in production                                                              |
+| `postcss-loader` + `autoprefixer`                         | [`optimization.minimize.css.vendorPrefixes`](#vendor-prefixes) — on by default for a `browserslist` target                          |
+| `postcss-custom-media` / `postcss-custom-selectors`       | [built-in `@custom-media` / `@custom-selector`](#custom-media-and-custom-selectors)                                                 |
+| `preload-webpack-plugin` (fonts)                          | [`module.parser.css.fontPreload`](#resource-hints-and-font-preloading)                                                              |
 
 Migrate one loader at a time — the sections below go in the order that keeps the build green at each step.
 
@@ -251,13 +660,13 @@ Native CSS extracts stylesheets and adds content hashes to them by default (`exp
 
 Map the remaining plugin options:
 
-| `mini-css-extract-plugin` | Native equivalent                                                          |
-| ------------------------- | -------------------------------------------------------------------------- |
-| `filename`                | [`output.cssFilename`](/docs/api/options#outputcssfilename)                |
-| `chunkFilename`           | [`output.cssChunkFilename`](/docs/api/options#outputcsschunkfilename)      |
-| loader `publicPath`       | [`output.publicPath`](/docs/api/options#outputpublicpath)                  |
-| loader `esModule`         | generator [`esModule`](/docs/api/options#modulegenerator) (default `true`) |
-| `ignoreOrder`             | n/a — native CSS does not emit order-conflict warnings                     |
+| `mini-css-extract-plugin` | Native equivalent                                                                                                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `filename`                | [`output.cssFilename`](/docs/api/options#outputcssfilename)                                                                                                                                                                |
+| `chunkFilename`           | [`output.cssChunkFilename`](/docs/api/options#outputcsschunkfilename)                                                                                                                                                      |
+| loader `publicPath`       | [`output.publicPath`](/docs/api/options#outputpublicpath)                                                                                                                                                                  |
+| loader `esModule`         | generator [`esModule`](/docs/api/options#modulegenerator) (default `true`)                                                                                                                                                 |
+| `ignoreOrder`             | n/a — the order-conflict warning cannot be silenced per option; use [`ignoreWarnings`](/docs/api/options#ignorewarnings), or `CssModulesPlugin.getCompilationHooks(compilation).orderModules` to define the order yourself |
 
 ```js displayName="webpack.config.js"
 export default {
@@ -387,30 +796,35 @@ Notes on `style-loader` options: `injectType: "linkTag"` corresponds to the defa
 
 ### 6. Keep using preprocessors (Sass, Less, PostCSS)
 
-Native CSS replaces the CSS loaders, not preprocessor loaders. Keep the preprocessor loader in `use` and set the rule's `type` to `css/auto` so webpack treats the loader's output as CSS:
+Native CSS replaces the CSS loaders, not preprocessor loaders. Remove `style-loader` / `MiniCssExtractPlugin.loader` and `css-loader` from the chain, keep the rest, and set the rule's `type` to `css/auto` so webpack treats the loader's output as CSS:
 
-```js displayName="webpack.config.js"
-export default {
-  experiments: { css: true },
-  module: {
-    rules: [
-      {
-        test: /\.s[ac]ss$/i,
-        use: ['postcss-loader', 'sass-loader'],
-        type: 'css/auto',
-      },
-    ],
-  },
-};
+```diff displayName="webpack.config.js"
+-import MiniCssExtractPlugin from "mini-css-extract-plugin";
+-
+ export default {
+   module: {
+     rules: [
+       {
+         test: /\.s[ac]ss$/i,
+-        use: [MiniCssExtractPlugin.loader, "css-loader", "postcss-loader", "sass-loader"],
++        use: ["postcss-loader", "sass-loader"],
++        type: "css/auto",
+       },
+     ],
+   },
+-  plugins: [new MiniCssExtractPlugin()],
+ };
 ```
 
-`sass-loader` compiles to CSS, `postcss-loader` post-processes it, and native CSS handles extraction, `url()`, and CSS Modules from there. The same pattern works for `less-loader`, `stylus-loader`, and friends.
+`sass-loader` compiles to CSS, `postcss-loader` post-processes it, and native CSS handles extraction, `url()`, and CSS Modules from there. The same pattern works for `less-loader`, `stylus-loader`, and friends. If you split `*.module.scss` and other Sass files into two rules for `css-loader`'s `modules` option, a single `css/auto` rule now covers both. [Preprocessors, PostCSS and Tailwind](#preprocessors-postcss-and-tailwind) covers when `experiments.css: true` is needed, Tailwind CSS, and `url()` in Sass partials.
+
+For an inline `<style lang="scss">` in an HTML page, register the loader by `mimetype` instead — see [Preprocessors in inline `<style>` and `<script>`](/guides/modern-web/native-html#preprocessors-in-inline-style-and-script).
 
 ### 7. Server-side rendering (node + web)
 
 For SSR you typically build twice — a `web` bundle for the browser and a `node` bundle for the server — and the CSS Modules class names must match so the server-rendered markup hydrates cleanly on the client. This is what `css-loader`'s `getJSON` was often used to round-trip; with native CSS you avoid the round-trip entirely by making `localIdentName` deterministic across targets.
 
-Use a **path-based** template (no compilation-wide hash) so the same class name is produced on every target:
+Class names are deterministic across targets as long as both builds share the `localIdentName` template, resolve every placeholder in it to the same value (for example, `[id]` is the module id, which can differ between separate builds), and share the local ident hash inputs described below. A readable **path-based** template works on every target:
 
 ```js displayName="webpack.config.js"
 const common = {
@@ -437,10 +851,38 @@ export default [
 
 On a `node` target the CSS generator defaults to `exportsOnly: true`, so the server build exports only the class-name mapping and emits no stylesheet — exactly what an SSR renderer needs. The browser build still extracts the real CSS. If you prefer a single config, `target: ["web", "node"]` builds a universal bundle that runs in both environments.
 
-> [!NOTE]
-> Avoid the production default `localIdentName: "[fullhash]"` for SSR — the full compilation hash differs between the web and node builds, so class names won't line up. Pin a deterministic template (path- or `[local]`-based, optionally with a per-file `[hash]`) in both configs.
+The production default `localIdentName: '[fullhash]'` (and any `[hash]` template) is SSR-safe too. Despite its name, `[fullhash]` in `localIdentName` is **not** the compilation hash: it is the local ident hash, computed from:
 
-### 8. Keep imports unchanged and validate
+- [`localIdentHashSalt`](#generator-options) (defaults to [`output.hashSalt`](/docs/api/options#outputhashsalt)),
+- [`output.uniqueName`](/docs/api/options#outputuniquename) — included even when `[uniqueName]` is not in the template,
+- the resource path relative to [`context`](/docs/api/options#context),
+- the local class name.
+
+So you get short class names (6 characters by default) that match between the `web` and `node` builds, and the same local name in two files still gets different class names.
+
+> [!WARNING]
+> Make sure `output.uniqueName` and `context` are the same in both configs. `output.uniqueName` defaults to the `name` in the nearest `package.json`, so separate projects or configs that set it differently will generate different hashes and the class names won't line up. The same applies to `localIdentHashSalt`, `localIdentHashFunction`, `localIdentHashDigest`, and `localIdentHashDigestLength`.
+
+### 8. Drop the CSS minimizer and `autoprefixer`
+
+`optimization.minimize` covers both in production, so the minimizer plugin and — for most projects — the PostCSS chain that only ran `autoprefixer` can go:
+
+```diff displayName="webpack.config.js"
+-import CssMinimizerPlugin from "css-minimizer-webpack-plugin";
+-
+ export default {
+   mode: "production",
++  target: "browserslist",
++  experiments: { css: true },
+-  optimization: {
+-    minimizer: ["...", new CssMinimizerPlugin()],
+-  },
+ };
+```
+
+See [Minification](#minification) for what the built-in minimizer does and how to tune it.
+
+### 9. Keep imports unchanged and validate
 
 Your JavaScript imports can stay the same:
 
@@ -461,22 +903,27 @@ Configure options per module type under [`module.parser`](/docs/api/options#modu
 
 ### Parser options
 
-All boolean parser options below default to `true`.
+Boolean parser options default to `true` unless the table says otherwise.
 
-| Option                                              | Type                                               | Default        | Description                                                                                        |
-| --------------------------------------------------- | -------------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------- |
-| [`import`](/docs/api/options#moduleparsercss)       | `boolean`                                          | `true`         | Handle `@import` at-rules.                                                                         |
-| [`url`](/docs/api/options#moduleparsercss)          | `boolean`                                          | `true`         | Handle `url()` / `image-set()` / `src()` / `image()`.                                              |
-| [`namedExports`](/docs/api/options#moduleparsercss) | `boolean`                                          | `true`         | Export CSS Modules locals as ES module named exports.                                              |
-| [`exportType`](/docs/api/options#moduleparsercss)   | `"link" \| "style" \| "text" \| "css-style-sheet"` | `"link"`       | How the CSS is emitted (see [Output modes](#output-modes-exporttype)).                             |
-| [`pure`](/docs/api/options#moduleparsercssauto)     | `boolean`                                          | `false`        | Strict pure mode — every selector must contain a local class/id. `css/module` and `css/auto` only. |
-| `as`                                                | `"stylesheet" \| "block-contents"`                 | `"stylesheet"` | Parse the source as a full stylesheet or as a block's contents.                                    |
-| `animation`                                         | `boolean`                                          | `true`         | Rename local `@keyframes` names.                                                                   |
-| `container`                                         | `boolean`                                          | `true`         | Rename local `@container` names.                                                                   |
-| `customIdents`                                      | `boolean`                                          | `true`         | Rename custom identifiers.                                                                         |
-| `dashedIdents`                                      | `boolean`                                          | `true`         | Rename dashed identifiers (custom properties).                                                     |
-| `function`                                          | `boolean`                                          | `true`         | Rename local `@function` names.                                                                    |
-| `grid`                                              | `boolean`                                          | `true`         | Rename grid line/area identifiers.                                                                 |
+| Option                                                 | Type                                               | Default        | Description                                                                                        |
+| ------------------------------------------------------ | -------------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------- |
+| [`import`](/docs/api/options#moduleparsercss)          | `boolean`                                          | `true`         | Handle `@import` at-rules.                                                                         |
+| [`url`](/docs/api/options#moduleparsercss)             | `boolean`                                          | `true`         | Handle `url()` / `image-set()` / `src()` / `image()`.                                              |
+| [`namedExports`](/docs/api/options#moduleparsercss)    | `boolean`                                          | `true`         | Export CSS Modules locals as ES module named exports.                                              |
+| [`exportType`](/docs/api/options#moduleparsercss)      | `'link' \| 'style' \| 'text' \| 'css-style-sheet'` | `'link'`       | How the CSS is emitted (see [Output modes](#output-modes-exporttype)).                             |
+| [`pure`](/docs/api/options#moduleparsercss)            | `boolean`                                          | `false`        | Strict pure mode — every selector must contain a local class/id. `css/module` and `css/auto` only. |
+| [`as`](/docs/api/options#moduleparsercss)              | `'stylesheet' \| 'block-contents'`                 | `'stylesheet'` | Parse the source as a full stylesheet or as a block's contents.                                    |
+| `animation`                                            | `boolean`                                          | `true`         | Rename local `@keyframes` names.                                                                   |
+| `container`                                            | `boolean`                                          | `true`         | Rename local `@container` names.                                                                   |
+| `customIdents`                                         | `boolean`                                          | `true`         | Rename custom identifiers.                                                                         |
+| `dashedIdents`                                         | `boolean`                                          | `true`         | Rename dashed identifiers (custom properties).                                                     |
+| `function`                                             | `boolean`                                          | `true`         | Rename local `@function` names.                                                                    |
+| `grid`                                                 | `boolean`                                          | `true`         | Rename grid line/area identifiers.                                                                 |
+| [`customMedia`](/docs/api/options#moduleparsercss)     | `boolean`                                          | `true`         | Resolve `@custom-media` at build time.                                                             |
+| [`customSelectors`](/docs/api/options#moduleparsercss) | `boolean`                                          | `true`         | Resolve `@custom-selector` at build time.                                                          |
+| [`fontPreload`](/docs/api/options#moduleparsercss)     | `boolean`                                          | `false`        | Preload each `@font-face`'s primary `src` from an HTML entry.                                      |
+| [`urlHints`](/docs/api/options#moduleparsercss)        | `UrlHintRule[]`                                    | —              | Resource-hint rules for assets referenced via `url(...)`.                                          |
+| [`parseErrors`](/docs/api/options#moduleparsercss)     | `boolean`                                          | `false`        | _(5.113.0+)_ Report CSS parse errors as build errors and warnings.                                 |
 
 ```js
 export default {
@@ -636,11 +1083,147 @@ import './reset.css'; // global
 import * as card from './card.module.css'; // scoped
 ```
 
-## Experimental status and known limitations
+### Tailwind CSS (or any PostCSS chain)
 
-Because `experiments.css` is explicitly experimental, treat it as opt-in and test carefully before rolling it out widely.
+Keep `postcss-loader` and give the rule a CSS module type so webpack handles what comes out of it — the full Tailwind setup is under [PostCSS and Tailwind CSS](#postcss-and-tailwind-css):
 
-- APIs and behavior may still evolve before they become the default in webpack v6.
+```js displayName="webpack.config.js"
+export default {
+  experiments: { css: true },
+  module: {
+    rules: [
+      {
+        test: /\.css$/i,
+        use: ['postcss-loader'],
+        type: 'css/auto',
+      },
+    ],
+  },
+};
+```
+
+> [!TIP]
+> Setting `experiments.css: true` explicitly matters here: with the `'auto'` default, a rule that names a loader for `.css` files keeps the native support off for them.
+
+### Sass with CSS Modules
+
+```js displayName="webpack.config.js"
+export default {
+  module: {
+    rules: [
+      {
+        test: /\.s[ac]ss$/i,
+        use: ['sass-loader'],
+        type: 'css/auto',
+      },
+    ],
+  },
+};
+```
+
+`card.module.scss` is scoped and `layout.scss` is global. To scope every Sass file regardless of its name, use `type: 'css/module'` instead.
+
+### Group every stylesheet into one file
+
+By default CSS follows the chunk graph, so each entry gets its own stylesheet. A [cache group](/docs/api/classes/optimize.SplitChunksPlugin) keyed on the CSS module type collects them all into one instead — see [CSS and chunks](#css-and-chunks-splitchunks) for the other layouts:
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'production',
+  entry: { home: './src/home.js', about: './src/about.js' },
+  experiments: { css: true },
+  output: {
+    cssFilename: 'css/[name].[contenthash].css',
+  },
+  optimization: {
+    splitChunks: {
+      cacheGroups: {
+        styles: {
+          type: /^css/,
+          name: 'styles',
+          chunks: 'all',
+          enforce: true,
+        },
+      },
+    },
+  },
+};
+```
+
+### Theme switching with constructable stylesheets
+
+```js displayName="src/index.js"
+import dark from './theme-dark.css' with { type: 'css' };
+import light from './theme-light.css' with { type: 'css' };
+
+const media = matchMedia('(prefers-color-scheme: dark)');
+const apply = () => {
+  document.adoptedStyleSheets = [media.matches ? dark : light];
+};
+
+media.addEventListener('change', apply);
+apply();
+```
+
+Each theme is a separate `CSSStyleSheet`, so swapping them costs no re-parse and no flash of unstyled content.
+
+### Development server with hot-reloaded styles
+
+```js displayName="webpack.config.js"
+export default {
+  mode: 'development',
+  experiments: { css: true },
+  devServer: {
+    hot: true,
+  },
+};
+```
+
+CSS changes are applied in place; there is no `style-loader` to configure and no separate HMR wiring.
+
+### Importing a package's stylesheet
+
+```css
+/* src/styles.css */
+@import 'bootstrap';
+```
+
+Webpack looks for a `style` field in the package's `package.json` and falls back to `main`, so bare specifiers work in CSS the way they do in JavaScript.
+
+## Known limitations
+
+Native CSS is stable and on by default. It does not copy every option of the deprecated CSS loaders; anything that does not work as documented is a bug — please [report it](https://github.com/webpack/webpack/issues).
+
 - A few loader options have no drop-in switch: `css-loader`'s `localIdentRegExp` and filter callbacks, and `style-loader`'s `attributes` / `insert` / `styleTagTransform`. Keep the loader for files that need them. (`getLocalIdent` maps to the `localIdentName` function form, and `getJSON`/SSR is covered by [matching class names across targets](#7-server-side-rendering-node--web).)
 - `importLoaders` has no equivalent — loaders in the chain apply to `@import`ed files automatically.
 - If your project relies on advanced loader chains, validate each part before migrating fully.
+
+## Frequently asked questions
+
+### Do I still need `css-loader` and `style-loader`?
+
+No. Since webpack 5.109.0, webpack loads `.css` files itself with no configuration — it parses them, resolves `@import` and `url()`, applies CSS Modules, extracts and minifies them. `css-loader` and `style-loader` are deprecated. Keep one only for an option listed under [What's built-in](#whats-built-in) as not covered, and move an existing setup over with the [migration guide](#migration-guide) or its [codemod](#automated-migration-codemod).
+
+### Do I need `mini-css-extract-plugin`?
+
+No. Built-in CSS extracts a `.css` file for every chunk by default; name the files with [`output.cssFilename`](/docs/api/options#outputcssfilename) and [`output.cssChunkFilename`](/docs/api/options#outputcsschunkfilename). The plugin is deprecated.
+
+### How do I inject styles with a `<style>` tag instead of a file?
+
+Set [`exportType: 'style'`](#output-modes-exporttype) (webpack 5.106.0 or later) — the built-in replacement for `style-loader`. Keep this in mind when you drop `style-loader`: with the default output, the styles are a `.css` file the page has to link. Let webpack build the page ([an HTML entry or `output.html`](/guides/modern-web/native-html)), link the file yourself, or switch to `exportType: 'style'`.
+
+### How do I use Sass, Less, PostCSS or Tailwind without `css-loader`?
+
+Keep the preprocessor's own loader and set the rule's `type` to `'css/auto'`; webpack takes the CSS it produces from there. A rule that matches `.css` files itself — `postcss-loader` for PostCSS or Tailwind — also needs `experiments.css: true`, or the build fails with `No parser registered for css/auto`. See [Preprocessors, PostCSS and Tailwind](#preprocessors-postcss-and-tailwind).
+
+### Do I need `css-minimizer-webpack-plugin` or `autoprefixer`?
+
+Usually not, on webpack 5.110.0 or later. Whenever webpack minimizes — `optimization.minimize`, on by default in `mode: 'production'` — it [minifies CSS](#minification) itself, and for a `browserslist` target it also [adds the vendor prefixes](#vendor-prefixes) your browsers need. Check two things before removing them: built-in CSS must be on (a remaining `css-loader` rule turns it off under `'auto'`), and a custom `optimization.minimizer` list must keep `'...'` so the built-in minimizers still run. Keep `autoprefixer` if builds without minification, such as development, need prefixes.
+
+### Do I need to set `experiments.css: true`?
+
+Only when one of your own `module.rules` gives `.css` files a loader or a `type` — for example to run `postcss-loader`. Otherwise the `'auto'` default turns built-in CSS on.
+
+### How do CSS Modules work?
+
+Name the file `*.module.css` and import its classes: `import * as styles from './button.module.css'`. See [CSS Modules](#css-modules).

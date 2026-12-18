@@ -17,10 +17,10 @@ Vagrant.configure("2") do |config|
 end
 ```
 
-Next, install `webpack`, `webpack-cli`, `@webpack-cli/serve`, and `webpack-dev-server` in your project:
+Next, install `webpack`, `webpack-cli`, and `webpack-dev-server` in your project:
 
 ```bash
-npm install --save-dev webpack webpack-cli @webpack-cli/serve webpack-dev-server
+npm install --save-dev webpack webpack-cli webpack-dev-server
 ```
 
 You'll also need a `webpack.config.js` file. If you don't have one yet, this minimal example is enough to get started:
@@ -38,13 +38,13 @@ export default {
 };
 ```
 
-Then create an `index.html` file whose script tag points to your bundle. When `output.filename` isn't set in the config, the bundle defaults to `bundle.js`:
+Then create an `index.html` file whose script tag points to your bundle. When `output.filename` isn't set in the config, the bundle defaults to `main.js` (`[name].js` for the default `main` entry):
 
 ```html displayName="index.html"
 <!DOCTYPE html>
 <html>
   <head>
-    <script src="/bundle.js" charset="utf-8"></script>
+    <script src="/main.js" charset="utf-8"></script>
   </head>
   <body>
     <h2>Hey!</h2>
