@@ -5,6 +5,11 @@ authors: ryzrr, samc4e
 
 # Loaders
 
+Loaders let webpack handle file types it does not understand on its own, by
+transforming their contents into modules that webpack can add to the dependency
+graph. See [Concepts: Loaders](/guides/getting-started/concepts/loaders) for how
+they fit into a build.
+
 ## What needs no loader
 
 Webpack handles these itself — install a loader only for what is _not_ on this list:
