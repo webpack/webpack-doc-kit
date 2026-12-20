@@ -49,10 +49,8 @@ The pipeline is split into three stages: `prepare` fetches each webpack tag into
 | `npm run lint`          | Run the JavaScript and CSS linters                                    |
 | `npm run format:check`  | Check Prettier formatting                                             |
 
-To generate Markdown for the configured webpack versions, run the following
-commands from a fresh checkout. If you are reusing a checkout, remove the
-generated `.cache/webpack/` directory first so older cached versions are
-excluded.
+To generate Markdown for the webpack versions listed in `versions.json`,
+run the following commands:
 
 ```sh
 npm run build:prepare

@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path/posix';
 import { load } from '@doc-kit/typedoc';
 
@@ -7,10 +7,9 @@ const cacheDir = join('.', '.cache', 'webpack');
 
 export const getSources = async () => {
   if (packageDir) return [packageDir];
-  const sources = await readdir(cacheDir, { withFileTypes: true });
-  return sources
-    .filter(entry => entry.isDirectory())
-    .map(entry => join(cacheDir, entry.name));
+
+  const versions = JSON.parse(await readFile('./versions.json', 'utf8'));
+  return versions.map(version => join(cacheDir, version));
 };
 
 export const outputDir = join('pages', 'docs', 'api');
