@@ -41,8 +41,8 @@ The site is built on [doc-kit](https://github.com/nodejs/doc-kit). Improvements 
 You need the latest LTS release of [Node.js](https://nodejs.org) (CI uses `lts/*`) and npm.
 
 ```sh
-git clone https://github.com/<your-username>/webpack.js.org.git
-cd webpack.js.org
+git clone https://github.com/<your-username>/webpack-doc-kit.git
+cd webpack-doc-kit
 npm ci
 npm run build
 ```
