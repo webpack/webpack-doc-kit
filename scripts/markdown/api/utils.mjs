@@ -5,11 +5,13 @@ import { load } from '@doc-kit/typedoc';
 const [packageDir] = process.argv.slice(2);
 const cacheDir = join('.', '.cache', 'webpack');
 
-export const getSources = async () => {
+export const getSources = async (rootDir = '.') => {
   if (packageDir) return [packageDir];
 
-  const versions = JSON.parse(await readFile('./versions.json', 'utf8'));
-  return versions.map(version => join(cacheDir, version));
+  const versions = JSON.parse(
+    await readFile(join(rootDir, 'versions.json'), 'utf8')
+  );
+  return versions.map(version => join(rootDir, cacheDir, version));
 };
 
 export const outputDir = join('pages', 'docs', 'api');
