@@ -3,7 +3,7 @@ import { join } from 'node:path/posix';
 import { load } from '@doc-kit/typedoc';
 
 const [packageDir] = process.argv.slice(2);
-const cacheDir = join('.', '.cache', 'webpack');
+const cacheDir = join('.cache', 'webpack');
 
 export const getSources = async (rootDir = '.') => {
   if (packageDir) return [packageDir];
