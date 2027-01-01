@@ -27,12 +27,15 @@ console.log('versions.json written');
 // The unversioned /docs/api/* redirect always targets the latest major.
 const latestOverallMajor = major(data[0]);
 const vercelConfig = JSON.parse(readFileSync(VERCEL_CONFIG_FILE, 'utf8'));
-const apiRedirect = vercelConfig.redirects.find(r =>
-  r.source.startsWith('/docs/api/')
+const overview = vercelConfig.redirects.find(r => r.source === '/docs/api');
+const nested = vercelConfig.redirects.find(r =>
+  r.source.startsWith('/docs/api/:path(')
 );
 
-if (apiRedirect) {
-  apiRedirect.destination = `/docs/api/v${latestOverallMajor}.x/:path`;
+if (overview || nested) {
+  const target = `/docs/api/v${latestOverallMajor}.x`;
+  if (overview) overview.destination = target;
+  if (nested) nested.destination = `${target}/:path`;
   writeFileSync(
     VERCEL_CONFIG_FILE,
     `${JSON.stringify(vercelConfig, null, 2)}\n`
