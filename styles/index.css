@@ -42,3 +42,41 @@
   display: block;
   margin: 0 auto;
 }
+
+/* Refine footerless code blocks (such as package manager tabs):
+   hide horizontal scrollbars while keeping scrollability, give code a bit
+   more horizontal room, and enlarge the copy button and its icon. */
+div[class] > pre[class*='no-footer'][tabindex] {
+  padding-right: 3.5rem;
+}
+
+div[class] > pre[class*='no-footer'][tabindex] code {
+  scrollbar-width: none;
+}
+
+div[class] > pre[class*='no-footer'][tabindex] code::-webkit-scrollbar {
+  display: none;
+}
+
+div[class]
+  > pre[class*='no-footer'][tabindex]
+  + [aria-label='Copy to clipboard'],
+div[class]
+  > pre[class*='no-footer'][tabindex]
+  + [aria-label='Copied to clipboard!'] {
+  padding: 0.5rem;
+  right: 0.5rem;
+  top: 0.5rem;
+}
+
+div[class]
+  > pre[class*='no-footer'][tabindex]
+  + [aria-label='Copy to clipboard']
+  > svg,
+div[class]
+  > pre[class*='no-footer'][tabindex]
+  + [aria-label='Copied to clipboard!']
+  > svg {
+  height: 1.25rem;
+  width: 1.25rem;
+}
