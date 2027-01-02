@@ -5,7 +5,7 @@ authors: hai-x
 
 # Codebase Overview
 
-This page is a map of [webpack/webpack](https://github.com/webpack/webpack) for someone about to change it. It does not cover how to open a pull request, which is in [CONTRIBUTING.md](https://github.com/webpack/webpack/blob/main/CONTRIBUTING.md), or how to run the suites, which is in [TESTING_DOCS.md](https://github.com/webpack/webpack/blob/main/TESTING_DOCS.md).
+This page is a map of [webpack/webpack](https://github.com/webpack/webpack) for someone about to change it. It does not cover how to open a pull request, which is in [CONTRIBUTING.md](https://github.com/webpack/webpack/blob/main/CONTRIBUTING.md), or how to run the suites, which is in [docs/testing.md](https://github.com/webpack/webpack/blob/main/docs/testing.md).
 
 > [!TIP]
 > This is about webpack's own source. To extend webpack from the outside, read [Writing a Loader](/guides/contributing/writing-a-loader) and [Writing a Plugin](/guides/contributing/writing-a-plugin) instead.
@@ -56,7 +56,7 @@ Outside `lib/`: `schemas/` holds the JSON schemas that define the configuration 
 ## Before you change it
 
 - **Regenerate what is generated.** `types.d.ts`, the files under `declarations/`, and the precompiled schema validators are all produced by `yarn fix:special` — edit the JSDoc or the schema and re-run it, never the output.
-- **Cover the change with an integration test.** `test/configCases/` runs a real build and executes the bundle, which catches what a mocked unit test does not. See [TESTING_DOCS.md](https://github.com/webpack/webpack/blob/main/TESTING_DOCS.md) for the layout and how to run a single case.
+- **Cover the change with an integration test.** `test/configCases/` runs a real build and executes the bundle, which catches what a mocked unit test does not. See [docs/testing.md](https://github.com/webpack/webpack/blob/main/docs/testing.md) for the layout and how to run a single case.
 - **Add a changeset.** Every user-facing change needs one file in `.changeset/`, which is what writes the changelog.
 
 > [!TIP]
